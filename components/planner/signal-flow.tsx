@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { filterFlow, signalFlow, signalNames, type FlowNode, type Signal } from '@/lib/planner/flow';
+import { filterFlow, signalFlow, signalNames, simpleFlow, type FlowNode, type Signal } from '@/lib/planner/flow';
 import type { Analysis, Plan } from '@/lib/planner/model';
 
 const BOX = { w: 130, h: 62, gap: 16 };
+const HEAD = 26; // room above the boxes for the column headings of the plain diagram
 const COLUMN_X = [8, 208, 408, 608];
 const WIDTH = 746;
 const LEGEND = 44; // room at the bottom for the legend
@@ -27,19 +28,33 @@ const legend = [
   { x: 610, className: 'flow-neutral', text: 'Analog: dashed', analog: true },
 ];
 
+const plainLegend = legend.slice(0, 3);
+const headings = ['What goes in', 'Processing', 'Room system', 'Screens and sound'];
+
 // What connects to what, drawn from the plan: sources on the left, the room system in the middle, screens and speakers
 // on the right. Colour is what travels (video, audio, control); dashed is analog, solid is digital or network.
-export default function SignalFlow({ plan, analysis }: { plan: Plan; analysis: Analysis }) {
+// The plain version (`simple`) is for the client: boxes and coloured lines, with no cable names, no power and no tabs.
+export default function SignalFlow({
+  plan,
+  analysis,
+  simple = false,
+}: {
+  plan: Plan;
+  analysis: Analysis;
+  simple?: boolean;
+}) {
   const [show, setShow] = useState<Signal | 'all'>('all');
-  const { nodes, links } = filterFlow(signalFlow(plan, analysis), show);
+  const flow = signalFlow(plan, analysis);
+  const { nodes, links } = simple ? simpleFlow(flow) : filterFlow(flow, show);
   const columns = [0, 1, 2, 3].map((c) => nodes.filter((n) => n.column === c));
   const tallest = Math.max(...columns.map((c) => c.length));
-  const height = tallest * BOX.h + (tallest - 1) * BOX.gap + 32;
+  const top = simple ? HEAD : 0;
+  const height = top + tallest * BOX.h + (tallest - 1) * BOX.gap + 32;
   const place = new Map<string, { node: FlowNode; x: number; y: number }>();
   columns.forEach((col, c) => {
     const total = col.length * BOX.h + (col.length - 1) * BOX.gap;
     col.forEach((node, i) =>
-      place.set(node.id, { node, x: COLUMN_X[c], y: (height - total) / 2 + i * (BOX.h + BOX.gap) }),
+      place.set(node.id, { node, x: COLUMN_X[c], y: top + (height - top - total) / 2 + i * (BOX.h + BOX.gap) }),
     );
   });
 
@@ -78,15 +93,26 @@ export default function SignalFlow({ plan, analysis }: { plan: Plan; analysis: A
   const full = height + LEGEND;
   return (
     <div className="planner-flow">
-      <div className="planner-flow-tabs" role="group" aria-label="Which signals to show">
-        {(['all', 'video', 'audio', 'control', 'power'] as const).map((id) => (
-          <button key={id} type="button" aria-pressed={show === id} onClick={() => setShow(id)}>
-            {id === 'all' ? 'All' : signalNames[id]}
-          </button>
-        ))}
-      </div>
+      {!simple && (
+        <div className="planner-flow-tabs" role="group" aria-label="Which signals to show">
+          {(['all', 'video', 'audio', 'control', 'power'] as const).map((id) => (
+            <button key={id} type="button" aria-pressed={show === id} onClick={() => setShow(id)}>
+              {id === 'all' ? 'All' : signalNames[id]}
+            </button>
+          ))}
+        </div>
+      )}
       <svg viewBox={`0 0 ${WIDTH} ${full}`} role="img" aria-label="Signal flow of the room">
         <title>Signal flow of the room</title>
+        {simple &&
+          columns.map(
+            (col, c) =>
+              col.length > 0 && (
+                <text key={headings[c]} className="flow-detail" x={COLUMN_X[c] + BOX.w / 2} y={16} textAnchor="middle">
+                  {headings[c]}
+                </text>
+              ),
+          )}
         {links.map((l, index) => {
           const a = place.get(l.from);
           const b = place.get(l.to);
@@ -108,9 +134,11 @@ export default function SignalFlow({ plan, analysis }: { plan: Plan; analysis: A
                 data-analog={l.analog || undefined}
                 d={`M${x1} ${y1} C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`}
               />
-              <text className="flow-edge" x={lx} y={nudge(lx, ly - 5, l.label)} textAnchor="middle">
-                {l.label}
-              </text>
+              {l.label && (
+                <text className="flow-edge" x={lx} y={nudge(lx, ly - 5, l.label)} textAnchor="middle">
+                  {l.label}
+                </text>
+              )}
             </g>
           );
         })}
@@ -146,7 +174,7 @@ export default function SignalFlow({ plan, analysis }: { plan: Plan; analysis: A
           <text className="flow-detail" x={8} y={height + 29}>
             Legend
           </text>
-          {legend.map((item) => (
+          {(simple ? plainLegend : legend).map((item) => (
             <g key={item.text}>
               <line
                 className={`flow-link ${item.className}`}

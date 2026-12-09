@@ -14,6 +14,7 @@ type Props = {
   shopItemId?: string;
   defaultService?: string;
   context?: string;
+  plan?: string;
   division?: 'integration' | 'events';
   onSuccess?: () => void;
 };
@@ -42,6 +43,7 @@ export function InquiryForm({
   shopItemId,
   defaultService,
   context = '',
+  plan,
   division,
   onSuccess,
 }: Props) {
@@ -343,6 +345,12 @@ export function InquiryForm({
           </span>
         )}
       </label>
+      {plan && (
+        <>
+          <input type="hidden" name="plan" value={plan} />
+          <p className="form-note full">Your room plan is attached, so we can see exactly what you chose.</p>
+        </>
+      )}
 
       {errors.items && (
         <p role="alert" className="field-error full">

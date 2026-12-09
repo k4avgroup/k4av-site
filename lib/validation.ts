@@ -41,6 +41,12 @@ export const inquirySchema = z
       .max(50)
       .default([]),
     shopItemId: z.string().max(100).optional(),
+    // a room plan from the planner, in the same short code as its link; the server turns it into the full estimate
+    plan: z
+      .string()
+      .max(2000)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .optional(),
     website: z.string().max(200).default(''),
     startedAt: z.number().finite(),
     turnstileToken: z.string().max(2048).optional(),

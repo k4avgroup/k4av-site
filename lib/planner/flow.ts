@@ -16,7 +16,7 @@ const systemTitle: Record<RoomSystem, string> = {
   webex: 'Webex room system',
   meet: 'Meet room system',
 };
-const platform: Record<RoomSystem, string> = {
+export const platform: Record<RoomSystem, string> = {
   byod: 'any meeting app',
   teams: 'Teams Rooms',
   zoom: 'Zoom Rooms',
@@ -44,6 +44,37 @@ export function filterFlow(flow: Flow, signal: Signal | 'all'): Flow {
   const links = flow.links.filter((l) => l.signal === signal);
   const used = new Set(links.flatMap((l) => [l.from, l.to]));
   return { nodes: flow.nodes.filter((n) => used.has(n.id)), links };
+}
+
+// The plain version, for the client: no power, no boxes that only carry signals along (the switches and the
+// amplifier), no cable names and no small print. A line that went through such a box now joins the boxes on either side.
+const plumbing = new Set(['pdu', 'switch', 'vswitch', 'amp']);
+export function simpleFlow(flow: Flow): Flow {
+  let links = flow.links.filter((l) => l.signal !== 'power');
+  for (const id of plumbing) {
+    const into = links.filter((l) => l.to === id);
+    const out = links.filter((l) => l.from === id);
+    const across = into.flatMap((i) => out.filter((o) => o.signal === i.signal).map((o) => ({ ...i, to: o.to })));
+    links = [...links.filter((l) => l.from !== id && l.to !== id), ...across];
+  }
+  const seen = new Set<string>();
+  links = links
+    .filter((l) => {
+      const key = `${l.from}>${l.to}>${l.signal}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map((l) => ({ ...l, label: '', analog: false }));
+  const nodes = flow.nodes
+    .filter((n) => !plumbing.has(n.id))
+    .map((n): FlowNode => ({
+      id: n.id,
+      column: n.column,
+      // plain words: a camera and a microphone, not a PTZ camera and an array
+      title: n.title.replace('PTZ camera', 'camera').replace('microphone array', 'microphone'),
+    }));
+  return { nodes, links };
 }
 
 const many = (n: number, word: string) => `${n}× ${word}${n > 1 ? 's' : ''}`;

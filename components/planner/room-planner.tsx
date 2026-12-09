@@ -17,7 +17,6 @@ import {
   limitsFor,
   moveRack,
   normalizePlan,
-  planSummary,
   presetText,
   roomTypes,
   rules,
@@ -30,10 +29,18 @@ import {
   type RoomType,
 } from '@/lib/planner/model';
 import PlannerScene, { type Capture, type ViewName, type ViewState } from './scene';
+import { clientList, clientText } from '@/lib/planner/summary';
 import PlanDrawings from './plan-drawings';
 import SignalFlow from './signal-flow';
 
 const steps = ['Room', 'Layout', 'Display', 'Audio', 'Video', 'Control', 'Summary'] as const;
+
+// What the client reads next to the cables in the 3D view
+const plainCable = {
+  laptop: 'Cables for laptops',
+  control: 'Cable to the touch panel',
+  display: 'Cable to the display',
+} as const;
 
 type Option<T> = { value: T; label: string };
 
@@ -175,6 +182,23 @@ function Count({
   );
 }
 
+// The less common choices of a step stay folded away, so the first look is short. Nothing is removed: they are all here.
+function More({ children, label = 'More options' }: { children: React.ReactNode; label?: string }) {
+  return (
+    <details className="planner-more">
+      <summary>{label}</summary>
+      <div>{children}</div>
+    </details>
+  );
+}
+
+// The detailed view is for the business: the equipment list, the device schedule, the rack and the signal flow with its
+// cables. The client sees the short list and the plain diagram. A link from the request email opens it with ?staff.
+// This only hides detail; it is not a login.
+function staffFromAddress(): boolean {
+  return typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('staff');
+}
+
 // A plan can arrive in the address (#p=...), for example from a shared link. This component only runs in the browser.
 function planFromAddress(): Plan {
   if (typeof window === 'undefined') return defaultPlan;
@@ -184,6 +208,7 @@ function planFromAddress(): Plan {
 
 export default function RoomPlanner() {
   const [plan, setPlan] = useState<Plan>(planFromAddress);
+  const [staff, setStaff] = useState(staffFromAddress);
   const [step, setStep] = useState(0);
   const [view, setView] = useState<ViewState>({ name: 'iso', nonce: 0 });
   const [sheet, setSheet] = useState<'flow' | 'plans' | null>(null);
@@ -246,9 +271,16 @@ export default function RoomPlanner() {
 
   const u = plan.unit;
   const { layout, displays, gear, items, warnings } = analysis;
+  const list = useMemo(() => clientList(plan, analysis), [plan, analysis]);
   const link =
     typeof window === 'undefined' ? '' : `${window.location.origin}/integration/planner#p=${encodePlan(plan)}`;
-  const requestHref = `/integration/quote?service=${encodeURIComponent('Commercial AV')}&context=${encodeURIComponent(planSummary(plan, link))}`;
+  // the request carries the plan as its short code; the server turns it into the full estimate for the business
+  const requestHref = `/integration/quote?service=${encodeURIComponent('Commercial AV')}&plan=${encodePlan(plan)}&context=${encodeURIComponent(clientText(plan, analysis))}`;
+  const leaveStaffView = () => {
+    history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+    setStaff(false);
+    setSheet(null);
+  };
 
   const download = async () => {
     const blob = await capture.current?.();
@@ -281,6 +313,14 @@ export default function RoomPlanner() {
   return (
     <section className="planner" aria-label="Room planner">
       <div className="planner-panel">
+        {staff && (
+          <p className="planner-staff">
+            Detailed view for K4 AV Group.{' '}
+            <button type="button" className="planner-link" onClick={leaveStaffView}>
+              Show what the client sees
+            </button>
+          </p>
+        )}
         <ol className="planner-steps" aria-label="Steps">
           {steps.map((s, i) => (
             <li key={s}>
@@ -326,17 +366,6 @@ export default function RoomPlanner() {
                 onChange={(t) => setPlan((cur) => applyRoomType(cur, t))}
               />
               <p className="planner-hint">{roomTypes[plan.roomType].about}</p>
-              <div className="planner-field">
-                <span className="planner-label">Start from a package</span>
-                <div className="planner-presets">
-                  {(['essential', 'standard', 'premium'] as const).map((p) => (
-                    <button key={p} type="button" onClick={() => setPlan((cur) => applyPreset(cur, p))}>
-                      <strong>{p[0].toUpperCase() + p.slice(1)}</strong>
-                      <small>{presetText[plan.roomType][p]}</small>
-                    </button>
-                  ))}
-                </div>
-              </div>
               <Seg
                 label="Units"
                 value={plan.unit}
@@ -349,11 +378,24 @@ export default function RoomPlanner() {
               <Length label="Length" metres={plan.length} unit={u} onChange={(m) => set('length', m)} />
               <Length label="Width" metres={plan.width} unit={u} onChange={(m) => set('width', m)} />
               <Length label="Ceiling height" metres={plan.height} unit={u} onChange={(m) => set('height', m)} />
-              <Check label="Show the ceiling" checked={plan.ceiling} onChange={(v) => set('ceiling', v)} />
               <p className="planner-hint">
                 Up to {limitsFor(plan.roomType).length[1]} m ({Math.round(limitsFor(plan.roomType).length[1] * 3.28)}{' '}
                 ft) for this kind of room. The display is on the wall at the far end.
               </p>
+              <More>
+                <Check label="Show the ceiling" checked={plan.ceiling} onChange={(v) => set('ceiling', v)} />
+                <div className="planner-field">
+                  <span className="planner-label">Or start from an equipment level</span>
+                  <div className="planner-presets">
+                    {(['essential', 'standard', 'premium'] as const).map((p) => (
+                      <button key={p} type="button" onClick={() => setPlan((cur) => applyPreset(cur, p))}>
+                        <strong>{p[0].toUpperCase() + p.slice(1)}</strong>
+                        <small>{presetText[plan.roomType][p]}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </More>
             </>
           )}
 
@@ -370,34 +412,6 @@ export default function RoomPlanner() {
               )}
               {shapes.length > 1 && <p className="planner-hint">{tableShapes[plan.shape].about}</p>}
               <Count label="Seats" value={plan.seats} min={minSeats} max={maxSeats} onChange={(n) => set('seats', n)} />
-              {plan.roomType !== 'training' && plan.shape !== 'semi' && (
-                <Seg
-                  label="Table position"
-                  value={plan.position}
-                  options={[
-                    { value: 'center', label: 'Centered' },
-                    { value: 'back', label: 'Towards the back' },
-                    { value: 'front', label: 'Towards the display' },
-                  ]}
-                  onChange={(v) => set('position', v)}
-                />
-              )}
-              {(plan.roomType === 'conference' || plan.roomType === 'boardroom') &&
-                (plan.shape === 'rect' || plan.shape === 'boat') && (
-                  <Check
-                    label="Chairs at the ends of the table"
-                    checked={plan.endChairs}
-                    onChange={(v) => set('endChairs', v)}
-                  />
-                )}
-              {plan.roomType === 'huddle' && plan.shape === 'rect' && (
-                <Check
-                  label="A chair at the end of the table, facing the display"
-                  checked={plan.endChairs}
-                  onChange={(v) => set('endChairs', v)}
-                  hint="Seats an extra person, so the table has people on three sides"
-                />
-              )}
               {plan.roomType !== 'huddle' && (
                 <Check label="Show a presenter" checked={plan.presenter} onChange={(v) => set('presenter', v)} />
               )}
@@ -421,6 +435,36 @@ export default function RoomPlanner() {
                   ? `${layout.rows.count} row${layout.rows.count > 1 ? 's' : ''} of up to ${layout.rows.perRow} seats at two-seat desks, ${formatLength(layout.tables[0].width, u)} × ${formatLength(layout.tables[0].length, u)} each.`
                   : `The table is sized for you: ${formatLength(layout.table.length, u)} × ${formatLength(layout.table.width, u)}.`}
               </p>
+              <More>
+                {plan.roomType !== 'training' && plan.shape !== 'semi' && (
+                  <Seg
+                    label="Table position"
+                    value={plan.position}
+                    options={[
+                      { value: 'center', label: 'Centered' },
+                      { value: 'back', label: 'Towards the back' },
+                      { value: 'front', label: 'Towards the display' },
+                    ]}
+                    onChange={(v) => set('position', v)}
+                  />
+                )}
+                {(plan.roomType === 'conference' || plan.roomType === 'boardroom') &&
+                  (plan.shape === 'rect' || plan.shape === 'boat') && (
+                    <Check
+                      label="Chairs at the ends of the table"
+                      checked={plan.endChairs}
+                      onChange={(v) => set('endChairs', v)}
+                    />
+                  )}
+                {plan.roomType === 'huddle' && plan.shape === 'rect' && (
+                  <Check
+                    label="A chair at the end of the table, facing the display"
+                    checked={plan.endChairs}
+                    onChange={(v) => set('endChairs', v)}
+                    hint="Seats an extra person, so the table has people on three sides"
+                  />
+                )}
+              </More>
             </>
           )}
           {step === 2 && (
@@ -489,28 +533,14 @@ export default function RoomPlanner() {
                 ]}
                 onChange={(v) => set('sharing', v)}
               />
-              <div className="planner-field">
-                <label htmlFor="planner-read">Small text matters</label>
-                <input
-                  id="planner-read"
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={plan.readability}
-                  onChange={(e) => set('readability', Number(e.target.value))}
-                />
-                <div className="planner-range-labels">
-                  <span>Less</span>
-                  <span>More</span>
-                </div>
-              </div>
               <p className="planner-hint">
                 Farthest seat: {formatLength(displays.farthest, u)}. With these settings, small text stays readable up
                 to {formatLength(displays.maxDistance, u)}.{' '}
-                {plan.displayType === 'led' &&
+                {staff &&
+                  plan.displayType === 'led' &&
                   'An LED wall is built to the room from cabinets, so the sizes here are steps along the way. '}
-                {displays.projector &&
+                {staff &&
+                  displays.projector &&
                   (displays.projector.short
                     ? 'The room is short, so the projector has a short-throw lens and hangs close to the screen. '
                     : `The projector hangs ${formatLength(displays.projector.throw, u)} in front of the screen. `)}
@@ -518,6 +548,24 @@ export default function RoomPlanner() {
                   ? 'A wireless gateway lets people share a laptop without a cable.'
                   : ''}
               </p>
+              <More>
+                <div className="planner-field">
+                  <label htmlFor="planner-read">Small text matters</label>
+                  <input
+                    id="planner-read"
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={plan.readability}
+                    onChange={(e) => set('readability', Number(e.target.value))}
+                  />
+                  <div className="planner-range-labels">
+                    <span>Less</span>
+                    <span>More</span>
+                  </div>
+                </div>
+              </More>
             </>
           )}
 
@@ -545,40 +593,6 @@ export default function RoomPlanner() {
                 ]}
                 onChange={(v) => set('speakers', v)}
               />
-              {(plan.speakers === 'ceiling' || plan.speakers === 'both') && (
-                <>
-                  <Seg
-                    label="Ceiling speaker size"
-                    value={plan.speakerSize}
-                    options={[
-                      { value: 4, label: '4 to 5 in' },
-                      { value: 7, label: '7 in' },
-                      { value: 8, label: '8 in' },
-                      { value: 10, label: '10 in' },
-                    ]}
-                    onChange={(v) => set('speakerSize', v)}
-                  />
-                  <Seg
-                    label="Ceiling speaker mounting"
-                    value={plan.speakerMount}
-                    options={[
-                      { value: 'flush', label: 'In the ceiling' },
-                      { value: 'pendant', label: 'On cords' },
-                    ]}
-                    onChange={(v) => set('speakerMount', v)}
-                  />
-                  <Seg
-                    label="Ceiling speaker coverage"
-                    value={plan.speakerCoverage}
-                    options={[
-                      { value: 'basic', label: 'Basic' },
-                      { value: 'good', label: 'Good' },
-                      { value: 'full', label: 'Full' },
-                    ]}
-                    onChange={(v) => set('speakerCoverage', v)}
-                  />
-                </>
-              )}
               <Check
                 label="Show where the sound reaches"
                 checked={plan.speakerCones}
@@ -606,47 +620,85 @@ export default function RoomPlanner() {
                 ]}
                 onChange={(v) => set('mics', v)}
               />
-              {(plan.mics === 'ceiling' || plan.mics === 'pendant') && (
-                <Seg
-                  label="Array shape"
-                  value={plan.micShape}
-                  options={[
-                    { value: 'square', label: 'Square' },
-                    { value: 'round', label: 'Round' },
-                  ]}
-                  onChange={(v) => set('micShape', v)}
-                />
-              )}
               <Check
                 label="Show where voices are picked up"
                 checked={plan.micCoverage}
                 onChange={(v) => set('micCoverage', v)}
               />
               {plan.roomType !== 'huddle' && (
-                <>
+                <Seg
+                  label="Wireless microphones"
+                  value={plan.wireless}
+                  options={[
+                    { value: 0, label: 'None' },
+                    { value: 2, label: 'Two' },
+                    { value: 4, label: 'Four' },
+                  ]}
+                  onChange={(v) => set('wireless', v)}
+                />
+              )}
+              <More label="More audio options">
+                {(plan.speakers === 'ceiling' || plan.speakers === 'both') && (
+                  <>
+                    <Seg
+                      label="Ceiling speaker size"
+                      value={plan.speakerSize}
+                      options={[
+                        { value: 4, label: '4 to 5 in' },
+                        { value: 7, label: '7 in' },
+                        { value: 8, label: '8 in' },
+                        { value: 10, label: '10 in' },
+                      ]}
+                      onChange={(v) => set('speakerSize', v)}
+                    />
+                    <Seg
+                      label="Ceiling speaker mounting"
+                      value={plan.speakerMount}
+                      options={[
+                        { value: 'flush', label: 'In the ceiling' },
+                        { value: 'pendant', label: 'On cords' },
+                      ]}
+                      onChange={(v) => set('speakerMount', v)}
+                    />
+                    <Seg
+                      label="Ceiling speaker coverage"
+                      value={plan.speakerCoverage}
+                      options={[
+                        { value: 'basic', label: 'Basic' },
+                        { value: 'good', label: 'Good' },
+                        { value: 'full', label: 'Full' },
+                      ]}
+                      onChange={(v) => set('speakerCoverage', v)}
+                    />
+                  </>
+                )}
+                {(plan.mics === 'ceiling' || plan.mics === 'pendant') && (
                   <Seg
-                    label="Wireless microphones"
-                    value={plan.wireless}
+                    label="Array shape"
+                    value={plan.micShape}
                     options={[
-                      { value: 0, label: 'None' },
-                      { value: 2, label: 'Two' },
-                      { value: 4, label: 'Four' },
+                      { value: 'square', label: 'Square' },
+                      { value: 'round', label: 'Round' },
                     ]}
-                    onChange={(v) => set('wireless', v)}
+                    onChange={(v) => set('micShape', v)}
                   />
+                )}
+                {plan.roomType !== 'huddle' && (
                   <Check
                     label="Audio processor"
                     checked={plan.dsp}
                     onChange={(v) => set('dsp', v)}
                     hint="Echo cancellation and mixing"
                   />
-                </>
-              )}
+                )}
+              </More>
               <p className="planner-hint">
                 {gear.speakers.length > 0 &&
                   `${gear.speakers.length} ceiling speakers. ${coverageNote[plan.speakerCoverage]} `}
                 {(plan.mics === 'ceiling' || plan.mics === 'pendant') &&
-                  `${gear.mics.length} microphone array${gear.mics.length > 1 ? 's' : ''}, ${plan.micShape === 'round' ? 'round 25 in (635 mm)' : 'square 24 in (604 mm)'}, sized like the Shure MXA920. `}
+                  (staff
+                    ? `${gear.mics.length} microphone array${gear.mics.length > 1 ? 's' : ''}, ${plan.micShape === 'round' ? 'round 25 in (635 mm)' : 'square 24 in (604 mm)'}, sized like the Shure MXA920. `
+                    : `${gear.mics.length} ceiling microphone${gear.mics.length > 1 ? 's' : ''}. `)}
                 {plan.mics === 'table' && `${gear.mics.length} table microphone${gear.mics.length > 1 ? 's' : ''}. `}
                 {plan.mics === 'gooseneck' && `${gear.mics.length} gooseneck microphones, one for every two seats. `}
                 {plan.presenter && 'The presenter always has a wireless microphone. '}
@@ -679,14 +731,6 @@ export default function RoomPlanner() {
                     ]}
                     onChange={(v) => set('cameraSpot', v)}
                   />
-                  {plan.system !== 'byod' && (
-                    <Check
-                      label="Separate room computer"
-                      checked={plan.engine}
-                      onChange={(v) => set('engine', v)}
-                      hint="Otherwise the bar runs the meeting platform itself"
-                    />
-                  )}
                 </>
               )}
               {plan.bar === 'none' && (
@@ -724,37 +768,47 @@ export default function RoomPlanner() {
                   onChange={(v) => set('cameraSpot', v)}
                 />
               )}
-              {plan.roomType !== 'training' && (
-                <Check
-                  label="Camera on the table"
-                  checked={plan.tableCamera}
-                  onChange={(v) => set('tableCamera', v)}
-                  hint="Small and round: close-up faces around the table"
-                />
-              )}
-              {plan.roomType !== 'huddle' && (
-                <>
-                  <Count
-                    label="Cameras on the side walls"
-                    value={plan.wallCameras}
-                    min={0}
-                    max={4}
-                    onChange={(n) => set('wallCameras', n)}
-                  />
-                  <Count
-                    label="Cameras at the back"
-                    value={plan.backCameras}
-                    min={plan.presenter ? 1 : 0}
-                    max={2}
-                    onChange={(n) => set('backCameras', n)}
-                  />
-                </>
-              )}
               <Check
                 label="Show what the cameras see"
                 checked={plan.cameraView}
                 onChange={(v) => set('cameraView', v)}
               />
+              <More label="More camera options">
+                {plan.roomType !== 'training' && (
+                  <Check
+                    label="Camera on the table"
+                    checked={plan.tableCamera}
+                    onChange={(v) => set('tableCamera', v)}
+                    hint="Small and round: close-up faces around the table"
+                  />
+                )}
+                {plan.roomType !== 'huddle' && (
+                  <>
+                    <Count
+                      label="Cameras on the side walls"
+                      value={plan.wallCameras}
+                      min={0}
+                      max={4}
+                      onChange={(n) => set('wallCameras', n)}
+                    />
+                    <Count
+                      label="Cameras at the back"
+                      value={plan.backCameras}
+                      min={plan.presenter ? 1 : 0}
+                      max={2}
+                      onChange={(n) => set('backCameras', n)}
+                    />
+                  </>
+                )}
+                {plan.system !== 'byod' && (
+                  <Check
+                    label="Separate room computer"
+                    checked={plan.engine}
+                    onChange={(v) => set('engine', v)}
+                    hint="Otherwise the bar runs the meeting platform itself"
+                  />
+                )}
+              </More>
               <p className="planner-hint">
                 {plan.bar !== 'none' &&
                   `One bar ${plan.cameraSpot === 'below' ? 'below' : 'above'} the display, with the camera, microphones and speakers in it. ${plan.bar === 'compact' ? 'The compact one suits a huddle room.' : 'The large one suits a medium room.'}`}
@@ -774,7 +828,8 @@ export default function RoomPlanner() {
                 {plan.bar === 'none' &&
                   plan.cameras === 'pairs' &&
                   'Two PTZ cameras on each side of the display. The system switches between them without a visible cut.'}
-                {plan.bar === 'none' &&
+                {staff &&
+                  plan.bar === 'none' &&
                   plan.cameras !== 'none' &&
                   ' PTZ cameras are sized like the Q-SYS NC-12x80: 170 × 201 × 142 mm.'}{' '}
                 {plan.wallCameras > 0 && 'Side-wall cameras look across the table. '}
@@ -817,29 +872,31 @@ export default function RoomPlanner() {
                 ]}
                 onChange={(v) => set('system', v)}
               />
-              <Seg
-                label="Where the equipment is"
-                value={plan.rack}
-                options={[
-                  { value: 'none', label: 'Not shown' },
-                  { value: 'behind', label: 'Behind the display' },
-                  { value: 'room', label: 'Rack in the room' },
-                  { value: 'outside', label: 'Rack outside' },
-                ]}
-                onChange={(v) => setPlan((p) => normalizePlan({ ...p, rack: v, rackX: null, rackZ: null }))}
-              />
-              <p className="planner-hint">
-                {plan.rack === 'behind' &&
-                  'The equipment sits in a box on the wall behind the display; turn the room around to see it.'}
-                {plan.rack === 'room' && 'A rack stands against a wall. Drag it in the 3D view to another wall.'}
-                {plan.rack === 'outside' &&
-                  'The rack stands outside the room, location to be confirmed. Drag it to another side.'}
-                {plan.rack !== 'none' && gear.rack
-                  ? ` ${gear.rack.items.length} devices: ${gear.rack.items.map((i) => i.name.replace(/ \(.*\)$/, '').toLowerCase()).join(', ')}.`
-                  : ''}
-                {(plan.sharing === 'cable' || plan.sharing === 'both' || plan.control === 'table') &&
-                  ' Dashed lines are the cables from the table.'}
-              </p>
+              <More label="Where the equipment goes">
+                <Seg
+                  label="Where the equipment is"
+                  value={plan.rack}
+                  options={[
+                    { value: 'none', label: 'Not shown' },
+                    { value: 'behind', label: 'Behind the display' },
+                    { value: 'room', label: 'Rack in the room' },
+                    { value: 'outside', label: 'Rack outside' },
+                  ]}
+                  onChange={(v) => setPlan((p) => normalizePlan({ ...p, rack: v, rackX: null, rackZ: null }))}
+                />
+                <p className="planner-hint">
+                  {plan.rack === 'behind' &&
+                    'The equipment sits in a box on the wall behind the display; turn the room around to see it.'}
+                  {plan.rack === 'room' && 'A rack stands against a wall. Drag it in the 3D view to another wall.'}
+                  {plan.rack === 'outside' &&
+                    'The rack stands outside the room, location to be confirmed. Drag it to another side.'}
+                  {staff && plan.rack !== 'none' && gear.rack
+                    ? ` ${gear.rack.items.length} devices: ${gear.rack.items.map((i) => i.name.replace(/ \(.*\)$/, '').toLowerCase()).join(', ')}.`
+                    : ''}
+                  {(plan.sharing === 'cable' || plan.sharing === 'both' || plan.control === 'table') &&
+                    ' Dashed lines are the cables from the table.'}
+                </p>
+              </More>
             </>
           )}
 
@@ -854,28 +911,46 @@ export default function RoomPlanner() {
                   : `at a ${plan.shape === 'u' ? 'U-shaped' : tableShapes[plan.shape].label.toLowerCase()} table`}
                 .
               </p>
-              <ul className="planner-items">
-                {items.map((i) => (
-                  <li key={i.name}>
-                    <b>{i.qty}×</b>
-                    <span>
-                      {i.name}
-                      {i.note && <small>{i.note}</small>}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              {warnings.length > 0 && (
-                <ul className="planner-warnings" aria-label="Things to check">
-                  {warnings.map((w) => (
-                    <li key={w}>{w}</li>
+              {staff ? (
+                <>
+                  <ul className="planner-items">
+                    {items.map((i) => (
+                      <li key={i.name}>
+                        <b>{i.qty}×</b>
+                        <span>
+                          {i.name}
+                          {i.note && <small>{i.note}</small>}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {warnings.length > 0 && (
+                    <ul className="planner-warnings" aria-label="Things to check">
+                      {warnings.map((w) => (
+                        <li key={w}>{w}</li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <ul className="planner-list" aria-label="What is in your room">
+                  {list.map((l) => (
+                    <li key={l.name}>
+                      <span>{l.name}</span>
+                      {l.detail && <small>{l.detail}</small>}
+                    </li>
                   ))}
                 </ul>
               )}
               <div className="planner-actions">
                 <a className="button" href={requestHref}>
-                  Ask K4 AV Group for a quote
+                  {staff ? 'Ask K4 AV Group for a quote' : 'Send this plan to K4 AV Group'}
                 </a>
+                {!staff && (
+                  <button type="button" className="button secondary" onClick={() => setSheet('plans')}>
+                    See the plan and save it as a PDF
+                  </button>
+                )}
                 <button type="button" className="button secondary" onClick={download}>
                   Download the picture
                 </button>
@@ -888,8 +963,9 @@ export default function RoomPlanner() {
                 </button>
               </div>
               <p className="planner-hint">
-                This is a sketch to start the conversation. We confirm dimensions, equipment and price after looking at
-                the room.
+                {staff
+                  ? 'This is a sketch to start the conversation. We confirm dimensions, equipment and price after looking at the room.'
+                  : 'This is a sketch to start the conversation. Send it to us and we come back with the exact equipment, dimensions and price after looking at the room.'}
               </p>
             </>
           )}
@@ -951,7 +1027,7 @@ export default function RoomPlanner() {
             aria-pressed={sheet === 'flow'}
             onClick={() => setSheet((s) => (s === 'flow' ? null : 'flow'))}
           >
-            Flow
+            {staff ? 'Flow' : 'Diagram'}
           </button>
           <button
             type="button"
@@ -963,22 +1039,24 @@ export default function RoomPlanner() {
         </div>
         {sheet === 'flow' && (
           <div className="planner-flow-sheet">
-            <SignalFlow plan={plan} analysis={analysis} />
+            <SignalFlow plan={plan} analysis={analysis} simple={!staff} />
           </div>
         )}
         {sheet === 'plans' && (
           <div className="planner-plans-sheet">
-            <PlanDrawings plan={plan} analysis={analysis} />
+            <PlanDrawings plan={plan} analysis={analysis} detail={staff} />
           </div>
         )}
         {sheet === null && gear.cables.length > 0 && (
           <ul className="planner-cable-key" aria-label="Cables in the room">
-            {[...new Map(gear.cables.map((c) => [c.label, c.kind])).entries()].map(([label, kind]) => (
-              <li key={label}>
-                <span className="planner-cable-dash" data-kind={kind} />
-                {label}
-              </li>
-            ))}
+            {[...new Map(gear.cables.map((c) => [staff ? c.label : plainCable[c.kind], c.kind])).entries()].map(
+              ([label, kind]) => (
+                <li key={label}>
+                  <span className="planner-cable-dash" data-kind={kind} />
+                  {label}
+                </li>
+              ),
+            )}
             <li className="planner-cable-note">dashed: under the floor, up the wall</li>
           </ul>
         )}

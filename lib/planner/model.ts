@@ -1998,7 +1998,7 @@ const tableWord: Record<TableShape, string> = {
   semi: 'semi-round',
 };
 
-const roomLine = (plan: Plan) =>
+export const roomLine = (plan: Plan) =>
   plan.roomType === 'training'
     ? `Training room, ${plan.seats} seats in rows of desks.`
     : `${roomTypes[plan.roomType].noun}, ${plan.seats} seats at a ${tableWord[plan.shape]} table.`;

@@ -10,8 +10,8 @@ import {
 } from './drawings.ts';
 import type { Analysis, Plan } from './model.ts';
 
-// The printed sheets: first the four drawings at a single standard scale, then the cabling plan, then the device
-// schedule with the rack elevation. Each has a frame, a title block and, for a scaled drawing, a scale bar.
+// The printed sheets: first the four drawings at a single standard scale, then the cabling plan, then (for the
+// business) the device schedule with the rack elevation. Each has a frame, a title block and, for a scaled drawing, a scale bar.
 // Everything is measured in points (1/72 inch), so one drawing pixel is one point on the paper.
 
 const PT_PER_MM = 72 / 25.4;
@@ -276,12 +276,13 @@ function scheduleSheet(plan: Plan, analysis: Analysis, date: string, sheets: num
   };
 }
 
-// The whole set, in the order it prints.
-export function buildSheets(plan: Plan, analysis: Analysis, date: string): PrintPage[] {
-  const sheets = 3;
+// The whole set, in the order it prints. The client's set is the plans and the cabling; the full set, for the
+// business, adds the device schedule with the rack.
+export function buildSheets(plan: Plan, analysis: Analysis, date: string, detail = true): PrintPage[] {
+  const sheets = detail ? 3 : 2;
   return [
     buildSheet(plan, analysis, date, sheets),
     cablingSheet(plan, analysis, date, sheets),
-    scheduleSheet(plan, analysis, date, sheets),
+    ...(detail ? [scheduleSheet(plan, analysis, date, sheets)] : []),
   ];
 }

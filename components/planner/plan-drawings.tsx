@@ -29,18 +29,31 @@ const fileNames: Record<DrawingId, string> = {
   schedule: 'k4av-device-schedule.svg',
 };
 
-// The drawings one at a time, with dimensions, and the same drawings on three printable sheets.
-export default function PlanDrawings({ plan, analysis }: { plan: Plan; analysis: Analysis }) {
+// The drawings one at a time, with dimensions, and the same drawings on printable sheets. The client gets the plans and
+// the cabling on two sheets, to save as a PDF; the full set (`detail`) adds the device schedule and the rack.
+export default function PlanDrawings({
+  plan,
+  analysis,
+  detail = false,
+}: {
+  plan: Plan;
+  analysis: Analysis;
+  detail?: boolean;
+}) {
   const [id, setId] = useState<DrawingId>('floor');
   const [today] = useState(() => new Date().toISOString().slice(0, 10));
   const svg = useRef<SVGSVGElement | null>(null);
   const sheetSvgs = useRef<(SVGSVGElement | null)[]>([]);
-  // the rack elevation is there only when the plan has a rack or an equipment box
+  // the rack elevation is there only when the plan has a rack or an equipment box; the rack and the schedule are for
+  // the business
   const drawings = useMemo(
-    () => buildAllDrawings(plan, analysis).filter((d) => d.id !== 'rack' || analysis.gear.rack),
-    [plan, analysis],
+    () =>
+      buildAllDrawings(plan, analysis).filter((d) =>
+        d.id === 'rack' ? detail && analysis.gear.rack : d.id === 'schedule' ? detail : true,
+      ),
+    [plan, analysis, detail],
   );
-  const sheets = useMemo(() => buildSheets(plan, analysis, today), [plan, analysis, today]);
+  const sheets = useMemo(() => buildSheets(plan, analysis, today, detail), [plan, analysis, today, detail]);
   const drawing = drawings.find((d) => d.id === id) ?? drawings[0];
 
   // the browser may ask once to allow several downloads
@@ -75,20 +88,24 @@ export default function PlanDrawings({ plan, analysis }: { plan: Plan; analysis:
         </svg>
       </div>
       <div className="planner-plans-actions">
-        <button type="button" onClick={() => saveSvg(svg.current, fileNames[drawing.id])}>
-          Save this drawing (SVG)
-        </button>
-        <button type="button" onClick={saveSheets}>
-          Save the sheets (SVG)
-        </button>
+        {detail && (
+          <>
+            <button type="button" onClick={() => saveSvg(svg.current, fileNames[drawing.id])}>
+              Save this drawing (SVG)
+            </button>
+            <button type="button" onClick={saveSheets}>
+              Save the sheets (SVG)
+            </button>
+          </>
+        )}
         <button type="button" className="primary" onClick={() => window.print()}>
-          Print the sheets or save them as PDF
+          {detail ? 'Print the sheets or save them as PDF' : 'Download the plan (PDF)'}
         </button>
       </div>
       <p className="planner-plans-note">
-        {sheets.length} {sheets[0].paper.name} sheets: the four drawings at {sheets[0].scale?.label}, the cabling plan
-        at {sheets[1].scale?.label}, and the device schedule with the rack. In the print dialog choose Save as PDF, and
-        set margins to none.
+        {detail
+          ? `${sheets.length} ${sheets[0].paper.name} sheets: the four drawings at ${sheets[0].scale?.label}, the cabling plan at ${sheets[1].scale?.label}, and the device schedule with the rack. In the print dialog choose Save as PDF, and set margins to none.`
+          : `Two ${sheets[0].paper.name} sheets: the room from above, from the front and in section, and the cabling. A print window opens: choose “Save as PDF” as the printer, and set margins to none.`}
       </p>
       {createPortal(
         <div className="planner-print-root">
