@@ -29,8 +29,11 @@ import {
   type RoomType,
 } from '@/lib/planner/model';
 import PlannerScene, { type Capture, type ViewName, type ViewState } from './scene';
+import { InquiryForm } from '@/components/inquiry-form';
+import { site } from '@/data/site';
+import { sheetDate } from '@/lib/planner/sheet';
 import { clientList, clientText } from '@/lib/planner/summary';
-import PlanDrawings from './plan-drawings';
+import PlanDrawings, { type PdfState } from './plan-drawings';
 import SignalFlow from './signal-flow';
 
 const steps = ['Room', 'Layout', 'Display', 'Audio', 'Video', 'Control', 'Summary'] as const;
@@ -213,6 +216,7 @@ export default function RoomPlanner() {
   const [view, setView] = useState<ViewState>({ name: 'iso', nonce: 0 });
   const [sheet, setSheet] = useState<'flow' | 'plans' | null>(null);
   const [copied, setCopied] = useState<'done' | 'failed' | null>(null);
+  const [pdf, setPdf] = useState<PdfState>('idle');
   const capture = useRef<Capture | null>(null);
 
   useEffect(() => {
@@ -292,6 +296,43 @@ export default function RoomPlanner() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  // The client's PDF: a picture of the room from the 3D view, then the cover, the plans and the cabling, in one file.
+  const downloadPdf = async () => {
+    if (pdf === 'working') return;
+    setPdf('working');
+    try {
+      const shot = await capture.current?.({ view: 'iso', type: 'image/jpeg' });
+      const picture = shot
+        ? await new Promise<string | null>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(shot);
+          })
+        : null;
+      const { planPdf } = await import('./plan-pdf');
+      const blob = await planPdf({
+        plan,
+        analysis,
+        picture,
+        date: sheetDate(),
+        contact: [
+          `${site.name}: AV integration and live events, Seattle`,
+          [site.email, site.phone].filter(Boolean).join('   ·   '),
+          site.email ? site.email.split('@')[1] : '',
+        ].filter(Boolean),
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'k4av-room-plan.pdf';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      setPdf('idle');
+    } catch {
+      setPdf('failed');
+    }
+  };
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(link);
@@ -311,7 +352,12 @@ export default function RoomPlanner() {
   const [minSeats, maxSeats] = seatLimits(plan.roomType, plan.shape);
 
   return (
-    <section className="planner" aria-label="Room planner">
+    <section
+      className="planner"
+      aria-label="Room planner"
+      // the last step has the form, so on a phone the picture scrolls away instead of covering the fields
+      data-last={step === steps.length - 1 ? '' : undefined}
+    >
       <div className="planner-panel">
         {staff && (
           <p className="planner-staff">
@@ -943,12 +989,13 @@ export default function RoomPlanner() {
                 </ul>
               )}
               <div className="planner-actions">
-                <a className="button" href={requestHref}>
-                  {staff ? 'Ask K4 AV Group for a quote' : 'Send this plan to K4 AV Group'}
-                </a>
-                {!staff && (
-                  <button type="button" className="button secondary" onClick={() => setSheet('plans')}>
-                    See the plan and save it as a PDF
+                {staff ? (
+                  <a className="button" href={requestHref}>
+                    Ask K4 AV Group for a quote
+                  </a>
+                ) : (
+                  <button type="button" className="button" disabled={pdf === 'working'} onClick={downloadPdf}>
+                    {pdf === 'working' ? 'Preparing your PDF…' : 'Download the plan (PDF)'}
                   </button>
                 )}
                 <button type="button" className="button secondary" onClick={download}>
@@ -962,11 +1009,32 @@ export default function RoomPlanner() {
                       : 'Copy the link to this plan'}
                 </button>
               </div>
-              <p className="planner-hint">
-                {staff
-                  ? 'This is a sketch to start the conversation. We confirm dimensions, equipment and price after looking at the room.'
-                  : 'This is a sketch to start the conversation. Send it to us and we come back with the exact equipment, dimensions and price after looking at the room.'}
-              </p>
+              {pdf === 'failed' && (
+                <p className="planner-hint" role="alert">
+                  The PDF could not be prepared in this browser. Please try again, or download the picture instead.
+                </p>
+              )}
+              {!staff && (
+                <section className="planner-send" aria-labelledby="planner-send-title">
+                  <h3 id="planner-send-title">Send this plan to K4 AV Group</h3>
+                  <p className="planner-hint">
+                    We look at it and come back with the exact equipment, dimensions and price.
+                  </p>
+                  <InquiryForm
+                    kind="quote"
+                    division="integration"
+                    variant="planner"
+                    context={clientText(plan, analysis)}
+                    plan={encodePlan(plan)}
+                  />
+                </section>
+              )}
+              {staff && (
+                <p className="planner-hint">
+                  This is a sketch to start the conversation. We confirm dimensions, equipment and price after looking
+                  at the room.
+                </p>
+              )}
             </>
           )}
         </div>
@@ -1044,7 +1112,7 @@ export default function RoomPlanner() {
         )}
         {sheet === 'plans' && (
           <div className="planner-plans-sheet">
-            <PlanDrawings plan={plan} analysis={analysis} detail={staff} />
+            <PlanDrawings plan={plan} analysis={analysis} detail={staff} onPdf={downloadPdf} pdf={pdf} />
           </div>
         )}
         {sheet === null && gear.cables.length > 0 && (

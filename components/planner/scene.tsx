@@ -32,7 +32,10 @@ import { presenterRange, presenterSpot, rules } from '@/lib/planner/model';
 
 export type ViewName = 'iso' | 'top' | 'front' | 'side';
 export type ViewState = { name: ViewName; nonce: number };
-export type Capture = () => Promise<Blob | null>;
+// A picture of the 3D view. Without options it is the view on the screen, as a PNG; with a `view` the camera goes to
+// that view for the picture and comes back, and `type` can ask for a lighter JPEG.
+export type CaptureOptions = { view?: ViewName; type?: 'image/png' | 'image/jpeg' };
+export type Capture = (options?: CaptureOptions) => Promise<Blob | null>;
 
 const COLORS = { speaker: '#3ddc84', mic: '#4cc9f0', camera: '#ffb703', plane: '#3a86ff' };
 
@@ -137,20 +140,43 @@ function Controls({ plan, view }: { plan: Plan; view: ViewState }) {
   return null;
 }
 
-// Hands the page a function that renders the scene once and returns it as a PNG.
-function CaptureBridge({ onReady }: { onReady: (capture: Capture) => void }) {
+// Hands the page a function that renders the scene once and returns it as a picture.
+function CaptureBridge({ plan, onReady }: { plan: Plan; onReady: (capture: Capture) => void }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const camera = useThree((s) => s.camera);
+  const get = useThree((s) => s.get);
+  const advance = useThree((s) => s.advance);
+  const planRef = useRef(plan);
+  useEffect(() => {
+    planRef.current = plan;
+  });
   useEffect(() => {
     onReady(
-      () =>
+      ({ view, type = 'image/png' } = {}) =>
         new Promise<Blob | null>((resolve) => {
-          gl.render(scene, camera);
-          gl.domElement.toBlob(resolve, 'image/png');
+          const controls = get().controls as OrbitControls | null;
+          if (view && controls) {
+            // the walls that face the camera fade away, so the camera is really moved and a frame is drawn
+            const position = camera.position.clone();
+            const target = controls.target.clone();
+            const pose = viewPose(planRef.current, view);
+            camera.position.set(...pose.position);
+            controls.target.set(...pose.target);
+            controls.update();
+            advance(performance.now());
+            gl.domElement.toBlob(resolve, type, 0.92);
+            camera.position.copy(position);
+            controls.target.copy(target);
+            controls.update();
+            advance(performance.now());
+          } else {
+            gl.render(scene, camera);
+            gl.domElement.toBlob(resolve, type, 0.92);
+          }
         }),
     );
-  }, [gl, scene, camera, onReady]);
+  }, [gl, scene, camera, get, advance, onReady]);
   return null;
 }
 
@@ -1633,7 +1659,7 @@ export default function PlannerScene({
         />
       </ClipContext.Provider>
       <Controls plan={plan} view={view} />
-      <CaptureBridge onReady={onReady} />
+      <CaptureBridge plan={plan} onReady={onReady} />
     </Canvas>
   );
 }

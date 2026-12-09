@@ -9,11 +9,14 @@ export default function PrintSheet({
   number,
   of,
   svgRef,
+  size,
 }: {
   sheet: PrintPage;
   number: number;
   of: number;
   svgRef?: React.Ref<SVGSVGElement>;
+  // a size in pixels, to draw the sheet as a picture; without it the sheet has its size on paper, in points
+  size?: { w: number; h: number };
 }) {
   const { paper, frame, block, bar, key } = sheet;
   const name = `Drawing sheet ${number} of ${of}, ${paper.name}${sheet.scale ? `, scale ${sheet.scale.label}` : ''}`;
@@ -22,8 +25,8 @@ export default function PrintSheet({
       ref={svgRef}
       xmlns="http://www.w3.org/2000/svg"
       viewBox={`0 0 ${paper.w} ${paper.h}`}
-      width={`${paper.w}pt`}
-      height={`${paper.h}pt`}
+      width={size ? size.w : `${paper.w}pt`}
+      height={size ? size.h : `${paper.h}pt`}
       role="img"
       aria-label={name}
     >

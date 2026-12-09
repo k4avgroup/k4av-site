@@ -346,7 +346,7 @@
   z-index: 1;
   display: grid;
   align-items: center;
-  padding: 24px 84px 40px 16px;
+  padding: 24px 104px 40px 16px;
   overflow: auto;
   background: #14181e;
 }
@@ -356,7 +356,7 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  padding: 14px 84px 14px 14px;
+  padding: 14px 104px 14px 14px;
   background: #e9edf1;
   overflow: hidden;
 }
@@ -602,6 +602,10 @@
     border-top: 1px solid var(--border);
     border-right: 0;
   }
+  /* on the last step the form is on the screen, and a picture that stays on top would cover the fields */
+  .planner[data-last] .planner-stage {
+    position: static;
+  }
 }
 
 /* ---- the short first look: choices folded under "More options", and the plain list for the client ---- */
@@ -648,4 +652,95 @@
   padding: 8px 16px;
   background: color-mix(in srgb, #f5a524 16%, transparent);
   font-size: var(--type-small);
+}
+
+/* ---- send the plan from the last step ---- */
+.planner-send {
+  margin: 22px 0 8px;
+  padding: 16px 16px 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+}
+.planner-send h3 {
+  margin: 0 0 4px;
+  font-size: 1.1rem;
+}
+.planner-send .planner-form.form.compact {
+  margin-top: 12px;
+  gap: 14px;
+}
+.planner-send .planner-form .field {
+  gap: 6px;
+}
+.planner-send .planner-form .field input,
+.planner-send .planner-form .field textarea {
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--type-small);
+}
+.planner-send .planner-form .field textarea {
+  min-height: 84px;
+}
+.planner-send .planner-form .form-note {
+  margin: 0;
+}
+.planner-send .planner-form .button {
+  justify-content: center;
+  margin-bottom: 10px;
+}
+.planner-sent {
+  margin: 12px 0 10px;
+  padding: 16px;
+}
+.planner-sent h3 {
+  margin: 6px 0 4px;
+}
+.planner-sent p {
+  margin: 4px 0;
+  font-size: var(--type-small);
+}
+
+/* ---- how it works, above the planner ---- */
+.planner-how {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 22px;
+  padding: 0;
+  list-style: none;
+}
+.planner-how li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: var(--type-small);
+}
+.planner-how b {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.8rem;
+}
+.planner-how span {
+  display: block;
+  color: var(--muted);
+}
+@media (max-width: 700px) {
+  .planner-how {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
 }

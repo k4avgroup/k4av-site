@@ -8,7 +8,8 @@ import {
   type Style,
   type TextStyle,
 } from './drawings.ts';
-import type { Analysis, Plan } from './model.ts';
+import { formatLength, roomLine, type Analysis, type Plan } from './model.ts';
+import { clientList, type ListLine } from './summary.ts';
 
 // The printed sheets: first the four drawings at a single standard scale, then the cabling plan, then (for the
 // business) the device schedule with the rack elevation. Each has a frame, a title block and, for a scaled drawing, a scale bar.
@@ -150,8 +151,14 @@ function blockFor(frame: PrintPage['frame'], paper: Paper, plan: Plan, heading: 
   };
 }
 
-// Sheet 1: the four drawings. `sheets` is how many sheets the set has, for "Sheet 1 of 3".
-export function buildSheet(plan: Plan, analysis: Analysis, date: string, sheets = 1): DrawingSheet {
+// The four drawings. `sheets` is how many sheets the set has and `number` which one this is, for "Sheet 1 of 3".
+// The date on the sheets: today where the person is, as 2026-12-08 (not the date in London, which can be tomorrow).
+export function sheetDate(now = new Date()): string {
+  const two = (v: number) => String(v).padStart(2, '0');
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
+export function buildSheet(plan: Plan, analysis: Analysis, date: string, sheets = 1, number = 1): DrawingSheet {
   const metric = plan.unit === 'm';
   const paper = paperFor(plan);
   const scales = scalesFor(plan);
@@ -181,7 +188,7 @@ export function buildSheet(plan: Plan, analysis: Analysis, date: string, sheets 
     paper,
     plan,
     'Meeting room plan',
-    `Scale ${chosen.label}   ·   Date ${date}   ·   Sheet 1 of ${sheets}`,
+    `Scale ${chosen.label}   ·   Date ${date}   ·   Sheet ${number} of ${sheets}`,
   );
 
   const key: SheetKey = {
@@ -199,7 +206,7 @@ export function buildSheet(plan: Plan, analysis: Analysis, date: string, sheets 
 }
 
 // Sheet 2: the cabling plan alone, at the largest standard scale that fits the page.
-function cablingSheet(plan: Plan, analysis: Analysis, date: string, sheets: number): PrintPage {
+function cablingSheet(plan: Plan, analysis: Analysis, date: string, sheets: number, number: number): PrintPage {
   const metric = plan.unit === 'm';
   const paper = paperFor(plan);
   const scales = scalesFor(plan);
@@ -232,7 +239,7 @@ function cablingSheet(plan: Plan, analysis: Analysis, date: string, sheets: numb
       paper,
       plan,
       'Cabling plan',
-      `Scale ${chosen.label}   ·   Date ${date}   ·   Sheet 2 of ${sheets}`,
+      `Scale ${chosen.label}   ·   Date ${date}   ·   Sheet ${number} of ${sheets}`,
     ),
     bar: scaleBarFor(frame, pointsPerMetre(chosen.ratio), metric),
     key: null,
@@ -241,7 +248,7 @@ function cablingSheet(plan: Plan, analysis: Analysis, date: string, sheets: numb
 
 // Sheet 3: the device schedule, and the rack elevation beside it. Neither is to scale, so both shrink together when
 // the page is too small for them at their natural size.
-function scheduleSheet(plan: Plan, analysis: Analysis, date: string, sheets: number): PrintPage {
+function scheduleSheet(plan: Plan, analysis: Analysis, date: string, sheets: number, number: number): PrintPage {
   const paper = paperFor(plan);
   const { frame, rule, area } = pageGeometry(paper);
   const drawings = [
@@ -269,20 +276,79 @@ function scheduleSheet(plan: Plan, analysis: Analysis, date: string, sheets: num
       paper,
       plan,
       analysis.gear.rack ? 'Device schedule and AV rack' : 'Device schedule',
-      `Not to scale   ·   Date ${date}   ·   Sheet 3 of ${sheets}`,
+      `Not to scale   ·   Date ${date}   ·   Sheet ${number} of ${sheets}`,
     ),
     bar: null,
     key: null,
   };
 }
 
+// The cover: a picture of the room, what is in it, and how to reach K4 AV Group. It has no scale and no drawings, so it
+// is only data for the layout; the picture itself is supplied when the page is drawn.
+export type CoverPage = {
+  paper: Paper;
+  frame: PrintPage['frame'];
+  rule: number;
+  brand: { x: number; y: number; text: string };
+  headline: { x: number; y: number; text: string };
+  lead: { x: number; y: number; lines: string[] };
+  picture: { x: number; y: number; w: number; h: number };
+  list: { x: number; right: number; y: number; row: number; title: string; items: ListLine[] };
+  contact: { x: number; y: number; lines: string[] };
+  block: PrintPage['block'];
+};
+
+// Roughly how wide a line of the list is, in points, so that a long detail is cut short instead of running into the name.
+const NAME_PT = 7.2;
+const DETAIL_PT = 5.7;
+
+export function buildCover(plan: Plan, analysis: Analysis, date: string, sheets: number, contact: string[]): CoverPage {
+  const paper = paperFor(plan);
+  const { frame, rule, area } = pageGeometry(paper);
+  const u = plan.unit;
+  const left = area.x + 18;
+  const right = area.x + area.w - 18;
+  const top = area.y + 112;
+  const height = rule - 18 - top;
+  const pictureWidth = Math.round((right - left) * 0.6);
+  const listX = left + pictureWidth + 36;
+  const items = clientList(plan, analysis);
+  const row = Math.min(30, Math.floor((height - 64) / Math.max(1, items.length)));
+  const width = right - listX;
+  const fitted = items.map((i) => {
+    const room = Math.floor((width - i.name.length * NAME_PT - 16) / DETAIL_PT);
+    const detail = i.detail.length > room ? `${i.detail.slice(0, Math.max(0, room - 1)).trimEnd()}…` : i.detail;
+    return { name: i.name, detail: room > 3 ? detail : '' };
+  });
+  return {
+    paper,
+    frame,
+    rule,
+    brand: { x: right, y: area.y + 34, text: 'K4 AV GROUP' },
+    headline: { x: left, y: area.y + 56, text: 'Meeting room plan' },
+    lead: {
+      x: left,
+      y: area.y + 82,
+      lines: [
+        roomLine(plan),
+        `Room ${formatLength(plan.length, u)} × ${formatLength(plan.width, u)}, ceiling ${formatLength(plan.height, u)}.`,
+      ],
+    },
+    picture: { x: left, y: top, w: pictureWidth, h: height },
+    list: { x: listX, right, y: top, row, title: 'What is in your room', items: fitted },
+    contact: { x: frame.x + 14, y: rule + 26, lines: contact },
+    block: blockFor(frame, paper, plan, 'Meeting room plan', `Date ${date}   ·   Sheet 1 of ${sheets}`),
+  };
+}
+
 // The whole set, in the order it prints. The client's set is the plans and the cabling; the full set, for the
-// business, adds the device schedule with the rack.
-export function buildSheets(plan: Plan, analysis: Analysis, date: string, detail = true): PrintPage[] {
-  const sheets = detail ? 3 : 2;
+// business, adds the device schedule with the rack. With `cover` the sheets are numbered from 2: the cover is sheet 1.
+export function buildSheets(plan: Plan, analysis: Analysis, date: string, detail = true, cover = false): PrintPage[] {
+  const first = cover ? 2 : 1;
+  const sheets = (detail ? 3 : 2) + (cover ? 1 : 0);
   return [
-    buildSheet(plan, analysis, date, sheets),
-    cablingSheet(plan, analysis, date, sheets),
-    ...(detail ? [scheduleSheet(plan, analysis, date, sheets)] : []),
+    buildSheet(plan, analysis, date, sheets, first),
+    cablingSheet(plan, analysis, date, sheets, first + 1),
+    ...(detail ? [scheduleSheet(plan, analysis, date, sheets, first + 2)] : []),
   ];
 }

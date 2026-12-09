@@ -8,6 +8,7 @@ import type { InquiryInput } from '@/lib/validation';
 import type { RentalLine } from '@/types/domain';
 import { Turnstile } from './turnstile';
 import { currentRentalDate } from '@/lib/dates';
+import { site } from '@/data/site';
 type Props = {
   kind: InquiryInput['kind'];
   items?: RentalLine[];
@@ -15,6 +16,8 @@ type Props = {
   defaultService?: string;
   context?: string;
   plan?: string;
+  // 'planner' is the short form that sits inside the room planner: name, email, phone and a comment
+  variant?: 'planner';
   division?: 'integration' | 'events';
   onSuccess?: () => void;
 };
@@ -44,6 +47,7 @@ export function InquiryForm({
   defaultService,
   context = '',
   plan,
+  variant,
   division,
   onSuccess,
 }: Props) {
@@ -64,6 +68,7 @@ export function InquiryForm({
   useEffect(() => {
     if (success) status.current?.focus();
   }, [success]);
+  const planner = variant === 'planner';
   const rental = kind === 'rental';
   const quoteKind = kind === 'quote' || kind === 'contact';
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -73,8 +78,11 @@ export function InquiryForm({
     const form = e.currentTarget;
     const data = new FormData(form);
     const values = Object.fromEntries(data);
+    // in the planner the message is what the plan says about itself, then whatever the person adds
+    const comment = String(values.comment ?? '').trim();
     const parsed = inquirySchema.safeParse({
       ...values,
+      ...(planner ? { message: [context, comment && `Comment: ${comment}`].filter(Boolean).join('\n\n') } : {}),
       needs: data.getAll('needs'),
       division,
       kind,
@@ -115,11 +123,38 @@ export function InquiryForm({
   }
   // Until the inquiry storage (Supabase) and spam protection are set up, the live site shows a notice instead of a form that cannot send.
   if (process.env.NODE_ENV === 'production' && process.env.NEXT_PUBLIC_FORMS_ENABLED !== 'true')
-    return (
+    return planner ? (
+      <div className="form-success planner-sent" role="status">
+        <Clock size={26} />
+        <h3>Online requests are opening soon.</h3>
+        <p>
+          Until then, download the plan as a PDF and email it to{' '}
+          <a className="text-link" href={`mailto:${site.email}`}>
+            {site.email}
+          </a>
+          .
+        </p>
+      </div>
+    ) : (
       <div className="form-success" role="status">
         <Clock size={30} />
         <h2>Online requests are opening soon.</h2>
         <p>We are setting up our request forms. Please check back shortly.</p>
+      </div>
+    );
+  if (success && planner)
+    return (
+      <div className="form-success planner-sent" ref={status} tabIndex={-1} role="status">
+        <CheckCircle2 size={26} />
+        <h3>{success.mode === 'local' ? 'Test request saved locally.' : 'Sent. Thank you!'}</h3>
+        <p>
+          {success.mode === 'local'
+            ? 'This development request is saved on this computer. It has not been sent to K4 AV Group.'
+            : 'We will look at your plan and write to you by email with the exact equipment, dimensions and price.'}
+        </p>
+        <p>
+          Reference: <strong>{success.id.slice(0, 8).toUpperCase()}</strong>
+        </p>
       </div>
     );
   if (success)
@@ -180,6 +215,47 @@ export function InquiryForm({
       </label>
     );
   }
+  if (planner)
+    return (
+      <form className="form compact planner-form" onSubmit={submit} aria-label="Send this plan to K4 AV Group">
+        <div className="honey" aria-hidden="true">
+          <label>
+            Leave this field empty
+            <input name="website" tabIndex={-1} autoComplete="off" />
+          </label>
+        </div>
+        {field('name', 'Your name', 'text', true)}
+        {field('email', 'Email', 'email', true)}
+        {field('phone', 'Phone (optional)', 'tel')}
+        <label className="field full">
+          Anything we should know? (optional)
+          <textarea name="comment" maxLength={2000} rows={3} />
+        </label>
+        <input type="hidden" name="service" value="Commercial AV" />
+        {plan && <input type="hidden" name="plan" value={plan} />}
+        {errors.message && (
+          <p role="alert" className="field-error full">
+            {errors.message[0]}
+          </p>
+        )}
+        {error && (
+          <div className="form-error full" role="alert">
+            {error}
+          </div>
+        )}
+        <Turnstile onToken={setToken} attempt={attempt} />
+        <p className="form-note full">
+          By sending, you agree to be contacted about this plan. See our{' '}
+          <Link className="text-link" href="/privacy">
+            Privacy Policy
+          </Link>
+          . This is not a booking or a binding quote.
+        </p>
+        <button type="submit" className="button full" disabled={busy}>
+          {busy ? 'Sending…' : 'Send my plan'}
+        </button>
+      </form>
+    );
   return (
     <form className={`form ${rental ? 'compact' : ''}`} onSubmit={submit} aria-label={`${kind} inquiry form`}>
       <div className="honey" aria-hidden="true">

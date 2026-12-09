@@ -43,6 +43,13 @@ text{font-family:Arial,Helvetica,sans-serif}
 .t-dim{font-size:10.5px;fill:#b4412c;paint-order:stroke;stroke:#fff;stroke-width:3px}
 .t-title{font-size:13px;font-weight:700;fill:#1f2933}
 .t-ondark{font-size:10px;fill:#fff}
+.t-brand{font-size:15px;font-weight:700;fill:#1f2933;letter-spacing:.16em}
+.t-headline{font-size:34px;font-weight:700;fill:#1f2933}
+.t-lead{font-size:14px;fill:#52606d}
+.t-item{font-size:12.5px;font-weight:700;fill:#1f2933}
+.t-detail{font-size:11.5px;fill:#52606d}
+.s-picture{fill:#14181e;stroke:#1f2933;stroke-width:1}
+.s-listrule{fill:none;stroke:#c9bda9;stroke-width:.8}
 `;
 
 const n = (v: number) => Math.round(v * 10) / 10;

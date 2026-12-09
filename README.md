@@ -95,19 +95,22 @@ Put an optimized, muted H.264 MP4 in `public/video/` and set `site.hero.video` t
 4. Set `INQUIRY_STORAGE=supabase`.
 5. Create a Cloudflare Turnstile widget for the deployment hostname. Set `NEXT_PUBLIC_TURNSTILE_SITE_KEY` and server-only `TURNSTILE_SECRET_KEY`.
 6. Set `NEXT_PUBLIC_SITE_URL` to the exact public origin, for example `https://your-domain.example` with no trailing slash.
-7. Set `NEXT_PUBLIC_FORMS_ENABLED=true`. Until then the live site shows an "Online requests are opening soon" notice instead of the forms (development always shows them).
-8. Rebuild/redeploy, submit a test inquiry and check the `inquiries` table in Supabase. Verify the anonymous role cannot read it.
+7. To get an email for every request, create a Resend account, verify the sending domain (for example `k4av.com`) and set the server-only `RESEND_API_KEY`. Optionally set `NOTIFY_TO` (default `info@k4av.com`) and `NOTIFY_FROM` (default `K4 AV Group Website <noreply@k4av.com>`; it must be an address on the verified domain).
+8. Set `NEXT_PUBLIC_FORMS_ENABLED=true`. Until then the live site shows an "Online requests are opening soon" notice instead of the forms (development always shows them).
+9. Rebuild/redeploy, submit a test inquiry and check the `inquiries` table in Supabase and your mailbox. Verify the anonymous role cannot read the table.
 
-The service role key must never use a `NEXT_PUBLIC_` prefix. Row-level security denies direct public reads and writes. Requests go through the server API. The table stores kind, status, validated payload and a server-generated equipment/item snapshot. Until an admin dashboard exists, the owner reviews submissions in Supabase. **Email notifications are not implemented.**
+The service role key must never use a `NEXT_PUBLIC_` prefix. Row-level security denies direct public reads and writes. Requests go through the server API. The table stores kind, status, validated payload and a server-generated equipment/item snapshot. Until an admin dashboard exists, the owner reviews submissions in Supabase, and gets an email for each one when Resend is configured. The request is saved first; if the email cannot be sent the failure is only logged and the request is still in the table. A request from the room planner carries the plan code, and the email then holds the full detail: equipment list, warnings, device schedule and cable runs, with a link that opens the plan in the detailed (staff) view.
 
 | Variable                                                    | Requirement                                                                           |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `NEXT_PUBLIC_SITE_URL`                                      | Required for real deployment SEO and origin validation; defaults to local development |
 | `INQUIRY_STORAGE`                                           | Local by default in development; use `supabase` in production                         |
+| `NEXT_PUBLIC_FORMS_ENABLED`                                 | Build variable; `true` shows the request forms on the live site                       |
+| `RESEND_API_KEY`, `NOTIFY_TO`, `NOTIFY_FROM`                | Optional; email to the business for every saved request                               |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`                 | Required for live database submissions                                                |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`    | Required for public production submissions; optional locally                          |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Reserved for Phase 2 client Auth; unused in Phase 1                                   |
-| `EMAIL_API_KEY`, `ANALYTICS_DOMAIN`                         | Reserved placeholders; no email or analytics integration is active                    |
+| `ANALYTICS_DOMAIN`                                          | Reserved placeholder; no analytics integration is active                              |
 
 Production intentionally returns a clear error if backend configuration is incomplete. It never silently accepts a request into temporary serverless storage.
 
