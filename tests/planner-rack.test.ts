@@ -98,8 +98,11 @@ test('a laptop cable runs from the table to the wall and up to the bar; a wirele
     'runs along the floor',
   );
   const last = pts[pts.length - 1];
+  const bar = cabled.gear.bar;
+  assert.ok(bar);
   assert.ok(Math.abs(last[2] - -2) < 0.2, 'ends at the display wall');
-  assert.equal(last[0], cabled.gear.bar?.pos[0], 'into the bar');
+  assert.ok(Math.abs(last[0] - bar.pos[0]) <= bar.width / 2, 'into the side of the bar, not in front of the display');
+  assert.ok(Math.abs(last[1] - bar.pos[1]) <= bar.height / 2, 'at the height of the bar');
   assert.ok(last[1] > 0.5, 'up the wall');
   assert.equal(cabled.gear.pucks.length, 0);
   const wireless = analyze(room('huddle', 'standard', { sharing: 'wireless' }));
@@ -347,7 +350,11 @@ test('the drawings include a cabling plan and a rack elevation by function, with
   const huddle = room('huddle', 'standard');
   const h = analyze(huddle);
   assert.ok(texts(rackElevation(huddle, h)).some((w) => w.includes('behind the display')));
-  assert.ok(texts(buildAllDrawings(huddle, h)[2]).includes('equipment box behind the display'));
+  // the display wall tags the box under the display with the short tag of the rack, and the key says what it is: a word
+  // longer than the display would run across the lines of the dimension below
+  const wall = texts(buildAllDrawings(huddle, h)[2]);
+  assert.ok(wall.includes('AVR'));
+  assert.ok(wall.some((w) => w.includes('AVR dashed box: equipment behind the display')));
   // no rack: no elevation of one
   const bare = plan({ rack: 'none' });
   assert.ok(texts(rackElevation(bare, analyze(bare))).some((w) => w.startsWith('No rack')));

@@ -28,7 +28,7 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Analysis, Cable, CameraSpec, Plan, RackKind, RoomSystem, Vec3 } from '@/lib/planner/model';
-import { presenterRange, presenterSpot, rules } from '@/lib/planner/model';
+import { gooseneckPath, podiumRange, presenterRange, presenterSpot, rules } from '@/lib/planner/model';
 
 export type ViewName = 'iso' | 'top' | 'front' | 'side';
 export type ViewState = { name: ViewName; nonce: number };
@@ -709,6 +709,37 @@ function MicArray({ position, shape }: { position: Vec3; shape: Plan['micShape']
   );
 }
 
+// A small hanging microphone, the drop-down kind: a square body on two cords from a little housing in the ceiling,
+// which it can be lifted into when it is not in use.
+function PendantMic({ position, ceiling }: { position: Vec3; ceiling: number }) {
+  const { size, depth } = rules.pendantMic;
+  const top = position[1] + 0.02; // the top face of the microphone
+  const housing = 0.03;
+  return (
+    <group>
+      <group position={[position[0], top - depth / 2, position[2]]}>
+        <mesh>
+          <boxGeometry args={[size, depth, size]} />
+          <meshStandardMaterial color="#f5f7f9" />
+        </mesh>
+        <mesh position={[0, -depth / 2 - 0.0008, 0]}>
+          <boxGeometry args={[size * 0.74, 0.0016, size * 0.74]} />
+          <meshStandardMaterial color="#2a2f37" />
+        </mesh>
+        <mesh position={[0, -depth / 2 - 0.002, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[size * 0.13, size * 0.19, 20]} />
+          <meshBasicMaterial color="#3ddc84" side={DoubleSide} />
+        </mesh>
+      </group>
+      <Cords x={position[0]} z={position[2]} top={top} ceiling={ceiling - housing} spread={size * 0.36} />
+      <mesh position={[position[0], ceiling - housing / 2, position[2]]}>
+        <boxGeometry args={[size * 1.3, housing, size * 1.3]} />
+        <meshStandardMaterial color="#dfe3e8" />
+      </mesh>
+    </group>
+  );
+}
+
 // A translucent cone with its apex at `apex`, opening towards `base`.
 function ConeVolume({
   apex,
@@ -944,25 +975,46 @@ function Cords({ x, z, top, ceiling, spread }: { x: number; z: number; top: numb
   );
 }
 
-// A gooseneck microphone: a small base on the table, a thin stalk and the capsule at the top.
-function Gooseneck({ position }: { position: Vec3 }) {
+// A gooseneck microphone: a small base on the table, a thin neck that leans a little, rises and bends over towards the
+// person it serves, and the capsule at the end of it, turned at their mouth. `facing` is the way the neck bends
+// (the direction the person in the chair is in, seen from the base).
+function Gooseneck({ position, facing }: { position: Vec3; facing: number }) {
+  const { tilt } = rules.gooseneck;
+  const { neck, tip, aim } = useMemo(() => {
+    // the neck in a vertical plane: sideways towards the person, and up. It leans from the base, then bends over.
+    const curve = new CatmullRomCurve3(gooseneckPath().map(([z, y]) => new Vector3(0, y, z)));
+    const end = curve.getPoint(1);
+    // the capsule is turned a little up, where the mouth is
+    const direction = new Vector3(0, tilt, 1).normalize();
+    return {
+      neck: new TubeGeometry(curve, 36, 0.0055, 8, false),
+      tip: end,
+      aim: { direction, turn: new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), direction) },
+    };
+  }, [tilt]);
+  useEffect(() => () => neck.dispose(), [neck]);
+  const capsule = tip.clone().addScaledVector(aim.direction, 0.032);
+  const band = tip.clone().addScaledVector(aim.direction, 0.004);
   return (
-    <group position={position}>
+    <group position={position} rotation={[0, facing, 0]}>
       <mesh>
         <cylinderGeometry args={[0.04, 0.045, 0.03, 16]} />
-        <meshStandardMaterial color="#14171c" />
-      </mesh>
-      <mesh position={[0, 0.16, 0]}>
-        <cylinderGeometry args={[0.006, 0.006, 0.3, 8]} />
-        <meshStandardMaterial color="#14171c" />
-      </mesh>
-      <mesh position={[0, 0.33, 0]}>
-        <capsuleGeometry args={[0.012, 0.04, 4, 8]} />
         <meshStandardMaterial color="#14171c" />
       </mesh>
       <mesh position={[0, 0.02, 0]}>
         <torusGeometry args={[0.03, 0.004, 8, 20]} />
         <meshBasicMaterial color="#3ddc84" />
+      </mesh>
+      <mesh geometry={neck}>
+        <meshStandardMaterial color="#14171c" />
+      </mesh>
+      <mesh position={band} quaternion={aim.turn}>
+        <cylinderGeometry args={[0.0135, 0.0135, 0.007, 14]} />
+        <meshBasicMaterial color="#3ddc84" />
+      </mesh>
+      <mesh position={capsule} quaternion={aim.turn}>
+        <capsuleGeometry args={[0.0115, 0.04, 4, 12]} />
+        <meshStandardMaterial color="#1c2026" />
       </mesh>
     </group>
   );
@@ -1108,6 +1160,58 @@ function TableMic({ position }: { position: Vec3 }) {
   );
 }
 
+// The presenter's podium (a lectern with a plinth, a column and a top) or table, standing with its face to the room.
+// Its middle is at the origin of the group; the presenter stands behind it, on the side of the display.
+function PodiumBody({ podium, lit }: { podium: NonNullable<Analysis['gear']['podium']>; lit: boolean }) {
+  const { kind, width: w, depth: d, height: h } = podium;
+  const wood = lit ? '#c99d74' : '#b98b62';
+  const dark = '#222831';
+  if (kind === 'table') {
+    return (
+      <>
+        <mesh position={[0, h - 0.02, 0]}>
+          <boxGeometry args={[w, 0.04, d]} />
+          <meshStandardMaterial color={wood} />
+        </mesh>
+        {[-1, 1].map((s) => (
+          <mesh key={s} position={[s * (w / 2 - 0.1), (h - 0.04) / 2, 0]}>
+            <boxGeometry args={[0.05, h - 0.04, d - 0.12]} />
+            <meshStandardMaterial color={dark} />
+          </mesh>
+        ))}
+        <mesh position={[0, h - 0.2, -d / 2 + 0.05]}>
+          <boxGeometry args={[w - 0.2, 0.3, 0.02]} />
+          <meshStandardMaterial color={dark} />
+        </mesh>
+      </>
+    );
+  }
+  return (
+    <>
+      <mesh position={[0, 0.02, 0]}>
+        <boxGeometry args={[w * 0.92, 0.04, d * 0.92]} />
+        <meshStandardMaterial color={dark} />
+      </mesh>
+      <mesh position={[0, (h - 0.06) / 2 + 0.04, 0]}>
+        <boxGeometry args={[w * 0.86, h - 0.1, d * 0.8]} />
+        <meshStandardMaterial color={lit ? '#a58468' : '#8a6f55'} />
+      </mesh>
+      <mesh position={[0, h - 0.025, 0]}>
+        <boxGeometry args={[w, 0.05, d]} />
+        <meshStandardMaterial color={wood} />
+      </mesh>
+      <mesh position={[0, h + 0.006, d / 2 - 0.012]}>
+        <boxGeometry args={[w, 0.016, 0.024]} />
+        <meshStandardMaterial color={wood} />
+      </mesh>
+      <mesh position={[0, h * 0.55, d * 0.4 + 0.002]}>
+        <boxGeometry args={[w * 0.56, h * 0.42, 0.004]} />
+        <meshStandardMaterial color="#6c5540" />
+      </mesh>
+    </>
+  );
+}
+
 // The cabinet for the wireless microphones: a charger on top, with the handhelds and lapels in it.
 function Credenza({ credenza }: { credenza: NonNullable<Analysis['gear']['credenza']> }) {
   const c = rules.credenza;
@@ -1192,12 +1296,14 @@ function Equipment({
   plan,
   a,
   onPresenterMove,
+  onPodiumMove,
   onCredenzaMove,
   onRackMove,
 }: {
   plan: Plan;
   a: Analysis;
   onPresenterMove: (x: number, z: number) => void;
+  onPodiumMove: (x: number, z: number) => void;
   onCredenzaMove: (x: number, z: number) => void;
   onRackMove: (x: number, z: number) => void;
 }) {
@@ -1296,22 +1402,17 @@ function Equipment({
       {(plan.mics === 'ceiling' || plan.mics === 'pendant') &&
         gear.mics.map((p, i) => (
           <group key={`ma-${i}`}>
-            <MicArray position={p} shape={plan.micShape} />
-            {plan.mics === 'pendant' && (
-              <Cords
-                x={p[0]}
-                z={p[2]}
-                top={p[1] + 0.02}
-                ceiling={plan.height}
-                spread={rules.micArray[plan.micShape].size * 0.35}
-              />
+            {plan.mics === 'pendant' ? (
+              <PendantMic position={p} ceiling={plan.height} />
+            ) : (
+              <MicArray position={p} shape={plan.micShape} />
             )}
             {plan.micCoverage && (
               <>
                 <ConeVolume
                   apex={p}
                   base={[p[0], ear, p[2]]}
-                  halfAngle={rules.ceilingMicHalfAngle}
+                  halfAngle={plan.mics === 'pendant' ? rules.pendantMic.halfAngle : rules.ceilingMicHalfAngle}
                   color={COLORS.mic}
                   opacity={0.14}
                 />
@@ -1332,7 +1433,7 @@ function Equipment({
       {plan.mics === 'gooseneck' &&
         gear.mics.map((p, i) => (
           <group key={`mg-${i}`}>
-            <Gooseneck position={p} />
+            <Gooseneck position={p} facing={gear.micFacing[i] ?? 0} />
             {plan.micCoverage && (
               <Disc position={[p[0], p[1] + 0.02, p[2]]} radius={gear.micRadius} color={COLORS.mic} opacity={0.16} />
             )}
@@ -1362,6 +1463,32 @@ function Equipment({
       {gear.pucks.map((p, i) => (
         <Puck key={`pk-${i}`} position={p} />
       ))}
+
+      {/* the presenter's podium or table, with the laptop connection brought out to it */}
+      {gear.podium && (
+        <>
+          <Draggable
+            x={gear.podium.pos[0]}
+            z={gear.podium.pos[2]}
+            bounds={podiumRange(plan.width, plan.length, gear.podium.kind)}
+            onMove={onPodiumMove}
+            hitRadius={Math.max(gear.podium.width, gear.podium.depth) * 0.6}
+            hitHeight={gear.podium.height}
+          >
+            {(lit) => <PodiumBody podium={gear.podium as NonNullable<Analysis['gear']['podium']>} lit={lit} />}
+          </Draggable>
+          {gear.podium.panel && (
+            <>
+              <mesh position={gear.podium.panel}>
+                <boxGeometry args={[0.18, 0.02, 0.12]} />
+                <meshStandardMaterial color="#14171c" />
+              </mesh>
+              <TableCable position={gear.podium.panel} />
+            </>
+          )}
+          {gear.podium.puck && <Puck position={gear.podium.puck} />}
+        </>
+      )}
       {gear.control && plan.control === 'table' && (
         <mesh position={gear.control} rotation={[-0.4, 0, 0]}>
           <boxGeometry args={[0.24, 0.02, 0.16]} />
@@ -1605,6 +1732,7 @@ export default function PlannerScene({
   view,
   onReady,
   onPresenterMove,
+  onPodiumMove,
   onCredenzaMove,
   onRackMove,
 }: {
@@ -1613,6 +1741,7 @@ export default function PlannerScene({
   view: ViewState;
   onReady: (capture: Capture) => void;
   onPresenterMove: (x: number, z: number) => void;
+  onPodiumMove: (x: number, z: number) => void;
   onCredenzaMove: (x: number, z: number) => void;
   onRackMove: (x: number, z: number) => void;
 }) {
@@ -1654,6 +1783,7 @@ export default function PlannerScene({
           plan={plan}
           a={analysis}
           onPresenterMove={onPresenterMove}
+          onPodiumMove={onPodiumMove}
           onCredenzaMove={onCredenzaMove}
           onRackMove={onRackMove}
         />

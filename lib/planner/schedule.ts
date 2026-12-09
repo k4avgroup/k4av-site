@@ -175,7 +175,7 @@ export function deviceSchedule(plan: Plan, a: Analysis): ScheduleGroup[] {
       tag: 'MIC',
       name:
         plan.mics === 'pendant'
-          ? 'Pendant microphone array'
+          ? 'Hanging microphone on cords, small and square (5 in)'
           : `Ceiling microphone array, ${plan.micShape === 'round' ? 'round 25 in' : 'square 24 in'}`,
       qty: gear.mics.length,
       where: 'Ceiling, over the table',
@@ -192,7 +192,7 @@ export function deviceSchedule(plan: Plan, a: Analysis): ScheduleGroup[] {
   } else if (plan.mics === 'gooseneck') {
     audio.push({
       tag: 'GM',
-      name: 'Gooseneck microphone',
+      name: 'Gooseneck microphone, bent towards the speaker',
       qty: gear.mics.length,
       where: 'On the table, at every second seat',
       mount: 'on the table',
@@ -237,13 +237,39 @@ export function deviceSchedule(plan: Plan, a: Analysis): ScheduleGroup[] {
       mount: 'flush in the table',
     });
   }
-  if (gear.pucks.length) {
+  // the presenter's podium or table, and what is brought out to it
+  const podium = gear.podium;
+  const podiumName = podium?.kind === 'table' ? 'the presenter table' : 'the podium';
+  if (podium) {
+    control.push({
+      tag: 'PD',
+      name: podium.kind === 'table' ? 'Presenter table' : 'Presenter podium',
+      qty: 1,
+      where: 'Front of the room, beside the display',
+      mount: `on the floor, ${heightText(podium.height, u)} high`,
+    });
+    if (podium.panel) {
+      control.push({
+        tag: 'PB',
+        name: 'Connection panel (HDMI, USB-C)',
+        qty: 1,
+        where: `On ${podiumName}`,
+        mount: `on ${podiumName}`,
+      });
+    }
+  }
+  const buttons = gear.pucks.length + (podium?.puck ? 1 : 0);
+  if (buttons) {
     control.push({
       tag: 'WP',
       name: 'Wireless sharing button',
-      qty: gear.pucks.length,
-      where: 'On the table',
-      mount: 'on the table',
+      qty: buttons,
+      where: podium?.puck
+        ? gear.pucks.length
+          ? `On the table and on ${podiumName}`
+          : `On ${podiumName}`
+        : 'On the table',
+      mount: podium?.puck ? `on the table, on ${podiumName}` : 'on the table',
     });
   }
   control.push({

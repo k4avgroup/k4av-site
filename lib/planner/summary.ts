@@ -51,8 +51,14 @@ export function clientList(plan: Plan, a: Analysis): ListLine[] {
   if (ids.has('controller')) add('Control processor', 'runs the touch panel and the room');
   if (ids.has('touch')) add('Touch panel', plan.control === 'table' ? 'on the table' : 'on the wall');
   if (ids.has('gateway')) add('Wireless sharing gateway', 'share a laptop without a cable');
+  const podium = gear.podium;
   if (plan.tablePanels) add('Table connection panels', 'power and cables for laptops');
-  else if (plan.sharing === 'cable' || plan.sharing === 'both') add('Laptop cable', 'at the table');
+  else if (gear.laptopInputs.length) add('Laptop cable', 'at the table');
+  if (podium)
+    add(
+      podium.kind === 'table' ? 'Presenter table' : 'Presenter podium',
+      podium.panel || podium.puck ? 'with the laptop connection' : '',
+    );
   add('Room system', platform[plan.system]);
   if (gear.rack) add('Equipment rack', rackPlace[gear.rack.mode]);
   return lines;

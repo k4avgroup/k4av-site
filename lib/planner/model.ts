@@ -29,6 +29,9 @@ export type Bar = 'none' | 'compact' | 'large'; // an all-in-one video bar: came
 export type Sharing = 'none' | 'cable' | 'wireless' | 'both'; // laptops on a cable, a wireless presentation gateway
 export type DisplayType = 'flat' | 'led' | 'projector';
 export type MicShape = 'square' | 'round';
+// The presenter's own furniture at the front: a podium (a lectern) or a small table. The laptop connection is brought
+// out to it, a cable and a wireless button, as at the main table.
+export type Podium = 'none' | 'lectern' | 'table';
 export type Control = 'none' | 'table' | 'wall';
 export type RoomSystem = 'byod' | 'teams' | 'zoom' | 'webex' | 'meet';
 export type Preset = 'essential' | 'standard' | 'premium';
@@ -49,6 +52,9 @@ export type Plan = {
   presenter: boolean;
   presenterX: number | null; // where the presenter was dragged to; null means beside the display
   presenterZ: number | null;
+  podium: Podium; // a podium or a table for the presenter; not in a huddle room
+  podiumX: number | null; // where it was dragged to; null means beside the display
+  podiumZ: number | null;
   displayType: DisplayType;
   displays: 1 | 2;
   displaySize: number | null;
@@ -197,6 +203,9 @@ export const rules = {
   speakerAngle: { 4: 40, 7: 45, 8: 50, 10: 55 },
   speakerMaxHeight: { 4: 3.0, 7: 3.6, 8: 4.2, 10: 5.0 },
   pendantDrop: 0.6, // how far a pendant speaker or microphone hangs below the ceiling
+  // Hanging microphones on cords (the "drop-down" kind, small and square, lifted into the ceiling when not in use):
+  // about 120 mm across. Each one hears a smaller circle than a ceiling array, so a table gets one every 2.4 m.
+  pendantMic: { size: 0.12, depth: 0.04, halfAngle: 50, every: 2.4 },
   // Ceiling speaker spacing, in units of the radius of a speaker's circle of sound at ear height: `good` is where the
   // circles of a square grid just meet (1.41), `full` has them overlap; `basic` is spaced at the ceiling height.
   coverageSpacing: { good: 1.41, full: 1.0 },
@@ -220,7 +229,28 @@ export const rules = {
     square: { size: 0.604, depth: 0.055 },
     round: { size: 0.635, depth: 0.061 },
   },
+  // The presenter's podium (a lectern) and table. `height` is the working surface, where the laptop connection sits.
+  podium: {
+    lectern: { width: 0.62, depth: 0.5, height: 1.05 },
+    table: { width: 1.4, depth: 0.7, height: 0.76 },
+  },
+  // A gooseneck microphone: the neck rises and bends over towards the person it serves; the end of it is the capsule.
+  gooseneck: { reach: 0.19, rise: 0.4, tilt: 0.12 },
 } as const;
+
+// The neck of a gooseneck microphone, from its base up and over: pairs of (how far it leans towards the person it
+// serves, how high above the base). It rises, leans a little, and bends over at the top.
+export const gooseneckPath = (): [number, number][] => {
+  const { reach, rise } = rules.gooseneck;
+  return [
+    [0, 0.02],
+    [0.012, 0.14],
+    [0.034, 0.26],
+    [0.08, rise - 0.08],
+    [0.14, rise - 0.015],
+    [reach, rise],
+  ];
+};
 
 export const displaySizes = (type: DisplayType): readonly number[] =>
   type === 'led' ? rules.ledSizes : type === 'projector' ? rules.projectorSizes : rules.sizes;
@@ -239,6 +269,9 @@ export const defaultPlan: Plan = {
   presenter: false,
   presenterX: null,
   presenterZ: null,
+  podium: 'none',
+  podiumX: null,
+  podiumZ: null,
   displayType: 'flat',
   displays: 1,
   displaySize: null,
@@ -300,16 +333,23 @@ export const presenterRange = (width: number, length: number) => ({
 });
 
 // A standing presenter cannot be on the table or in the chairs around it: this pushes them to the nearest free floor.
-export function keepClear(plan: Plan, layout: Layout, x: number, z: number) {
-  const range = presenterRange(plan.width, plan.length);
+// `margin` is how far something that is not a point reaches each way (a podium has a width and a depth), `extra` are
+// obstacles besides the furniture, and `range` is where the thing may stand at all.
+type Clear = { margin?: readonly [number, number]; extra?: Obstacle[]; range?: ReturnType<typeof presenterRange> };
+export function keepClear(plan: Plan, layout: Layout, x: number, z: number, opts: Clear = {}) {
+  const range = opts.range ?? presenterRange(plan.width, plan.length);
+  const [mx, mz] = opts.margin ?? [0, 0];
+  const obstacles = [...layout.keepOut, ...(opts.extra ?? [])];
   const px = clamp(x, ...range.x);
   const pz = clamp(z, ...range.z);
   const inside = (o: Obstacle, a: number, b: number) =>
-    o.k === 'rect' ? a > o.x0 && a < o.x1 && b > o.z0 && b < o.z1 : Math.hypot(a - o.x, b - o.z) < o.r;
-  const blocked = (a: number, b: number) => layout.keepOut.some((o) => inside(o, a, b));
+    o.k === 'rect'
+      ? a > o.x0 - mx && a < o.x1 + mx && b > o.z0 - mz && b < o.z1 + mz
+      : Math.hypot(a - o.x, b - o.z) < o.r + Math.max(mx, mz);
+  const blocked = (a: number, b: number) => obstacles.some((o) => inside(o, a, b));
   const free = (a: number, b: number) =>
     a >= range.x[0] && a <= range.x[1] && b >= range.z[0] && b <= range.z[1] && !blocked(a, b);
-  const hit = layout.keepOut.find((o) => inside(o, px, pz));
+  const hit = obstacles.find((o) => inside(o, px, pz));
   if (!hit) return { x: round2(px), z: round2(pz) };
   const gap = 0.01; // step clear of the edge, so rounding cannot put the presenter back inside
   let options: [number, number][];
@@ -317,13 +357,14 @@ export function keepClear(plan: Plan, layout: Layout, x: number, z: number) {
     const d = Math.hypot(px - hit.x, pz - hit.z);
     const ux = d === 0 ? 0 : (px - hit.x) / d;
     const uz = d === 0 ? -1 : (pz - hit.z) / d;
-    options = [[hit.x + ux * (hit.r + gap), hit.z + uz * (hit.r + gap)]];
+    const r = hit.r + Math.max(mx, mz) + gap;
+    options = [[hit.x + ux * r, hit.z + uz * r]];
   } else {
     options = [
-      [hit.x0 - gap, pz],
-      [hit.x1 + gap, pz],
-      [px, hit.z0 - gap],
-      [px, hit.z1 + gap],
+      [hit.x0 - mx - gap, pz],
+      [hit.x1 + mx + gap, pz],
+      [px, hit.z0 - mz - gap],
+      [px, hit.z1 + mz + gap],
     ];
   }
   const best = options
@@ -332,16 +373,79 @@ export function keepClear(plan: Plan, layout: Layout, x: number, z: number) {
   return best ? { x: round2(best[0]), z: round2(best[1]) } : { x: round2(px), z: round2(pz) };
 }
 
-// Where the presenter stands: the dragged spot, or beside the display until they are moved.
+// How far a podium can be moved: its whole body inside the room, with room behind it for the presenter. A table is wider
+// than a lectern, so it keeps further from the side walls.
+export const podiumRange = (width: number, length: number, kind: Podium = 'lectern') => {
+  const side = Math.max(0.4, rules.podium[kind === 'table' ? 'table' : 'lectern'].width / 2 + 0.05);
+  return {
+    x: [-width / 2 + side, width / 2 - side] as const,
+    z: [-length / 2 + 1.1, length / 2 - 0.5] as const,
+  };
+};
+
+export const podiumBody = (plan: Pick<Plan, 'podium'>) => rules.podium[plan.podium === 'table' ? 'table' : 'lectern'];
+
+// Where the podium stands: the dragged spot, or beside the display, on the side the presenter walks, until it is moved.
+// It keeps off the furniture and the chairs.
+export function podiumSpot(plan: Plan, displays: { count: 1 | 2; width: number }, layout = computeLayout(plan)) {
+  const range = podiumRange(plan.width, plan.length, plan.podium);
+  const body = podiumBody(plan);
+  const across = displays.count === 2 ? 2 * displays.width + 0.12 : displays.width;
+  const beside = -(across / 2 + 0.3 + body.width / 2 + 0.3);
+  return keepClear(plan, layout, plan.podiumX ?? clamp(beside, ...range.x), plan.podiumZ ?? range.z[0], {
+    margin: [body.width / 2, body.depth / 2],
+    range,
+  });
+}
+
+// The floor a presenter cannot use because the podium stands on it, with a step of room around it.
+function podiumBlock(plan: Plan, layout: Layout, displays: { count: 1 | 2; width: number }): Obstacle[] {
+  if (plan.podium === 'none') return [];
+  const at = podiumSpot(plan, displays, layout);
+  const body = podiumBody(plan);
+  const room = 0.2;
+  return [
+    {
+      k: 'rect',
+      x0: at.x - body.width / 2 - room,
+      x1: at.x + body.width / 2 + room,
+      z0: at.z - body.depth / 2 - room,
+      z1: at.z + body.depth / 2 + room,
+    },
+  ];
+}
+
+// Where the presenter stands: the dragged spot, or beside the display until they are moved (behind the podium, if
+// there is one). They cannot stand in the podium.
 export function presenterSpot(plan: Plan, displays: { count: 1 | 2; width: number }) {
   const range = presenterRange(plan.width, plan.length);
-  const beside = displays.count === 2 ? -(displays.width + 0.4) : -(displays.width / 2 + 0.7);
-  return keepClear(
-    plan,
-    computeLayout(plan),
-    plan.presenterX ?? clamp(beside, ...range.x),
-    plan.presenterZ ?? range.z[0] + 0.6,
-  );
+  const layout = computeLayout(plan);
+  let home = {
+    x: clamp(displays.count === 2 ? -(displays.width + 0.4) : -(displays.width / 2 + 0.7), ...range.x),
+    z: range.z[0] + 0.6,
+  };
+  if (plan.podium !== 'none') {
+    const at = podiumSpot(plan, displays, layout);
+    home = { x: clamp(at.x, ...range.x), z: clamp(at.z - podiumBody(plan).depth / 2 - 0.3, ...range.z) };
+  }
+  return keepClear(plan, layout, plan.presenterX ?? home.x, plan.presenterZ ?? home.z, {
+    extra: podiumBlock(plan, layout, displays),
+  });
+}
+
+// A dragged presenter lands on free floor: not on the furniture, and not in the podium.
+export function presenterAt(plan: Plan, x: number, z: number) {
+  const layout = computeLayout(plan);
+  return keepClear(plan, layout, x, z, { extra: podiumBlock(plan, layout, computeDisplays(plan, layout)) });
+}
+
+// A dragged podium lands where its body is clear of the furniture and the chairs.
+export function placePodium(plan: Plan, x: number, z: number) {
+  const body = podiumBody(plan);
+  return keepClear(plan, computeLayout(plan), x, z, {
+    margin: [body.width / 2, body.depth / 2],
+    range: podiumRange(plan.width, plan.length, plan.podium),
+  });
 }
 
 // Nothing extra: every choice of equipment set back to its plainest value. Templates and packages start from this.
@@ -408,6 +512,8 @@ export function normalizePlan(input: Partial<Record<keyof Plan, unknown>> = {}):
     legacyBar ? (huddle ? 'compact' : 'large') : d.bar,
   );
   const presenter = huddle ? false : withPresenter || bool(input.presenter, d.presenter);
+  // a podium or a table for the presenter, in every room where there is a presenter (not in a huddle)
+  const podium: Podium = huddle ? 'none' : oneOf(input.podium, ['none', 'lectern', 'table'] as const, d.podium);
 
   const speakers = oneOf(
     huddle && input.speakers === 'ceiling' ? 'front' : huddle && input.speakers === 'both' ? 'front' : input.speakers,
@@ -474,6 +580,9 @@ export function normalizePlan(input: Partial<Record<keyof Plan, unknown>> = {}):
     presenter,
     presenterX: spot(input.presenterX, ...presenterRange(width, length).x),
     presenterZ: spot(input.presenterZ, ...presenterRange(width, length).z),
+    podium,
+    podiumX: podium === 'none' ? null : spot(input.podiumX, ...podiumRange(width, length, podium).x),
+    podiumZ: podium === 'none' ? null : spot(input.podiumZ, ...podiumRange(width, length, podium).z),
     displayType,
     displays: huddle || displayType === 'led' ? 1 : input.displays === 2 ? 2 : 1,
     displaySize:
@@ -531,6 +640,9 @@ export function applyRoomType(plan: Plan, type: RoomType): Plan {
     displaySize: null,
     presenterX: null,
     presenterZ: null,
+    podium: 'none',
+    podiumX: null,
+    podiumZ: null,
     speakerCones: false,
     micCoverage: false,
     cameraView: false,
@@ -949,6 +1061,7 @@ export type Equipment = {
   wallTargets: Vec3[];
   bar: { pos: Vec3; width: number; height: number; depth: number } | null;
   mics: Vec3[];
+  micFacing: number[]; // for each microphone, the way its capsule turns (radians, as a chair faces): at the person it serves
   micRadius: number;
   micDrop: number; // how far the microphones hang below the ceiling
   wireless: number;
@@ -957,6 +1070,17 @@ export type Equipment = {
   control: Vec3 | null;
   laptopInputs: Vec3[]; // where a laptop plugs in on the table
   pucks: Vec3[]; // wireless sharing buttons on the table
+  // the presenter's podium or table: where it stands (the middle of its foot on the floor), how big it is, how high its
+  // working surface is, and what is brought out to it: a connection panel for a laptop on a cable, a wireless button
+  podium: {
+    kind: Exclude<Podium, 'none'>;
+    pos: Vec3;
+    width: number;
+    depth: number;
+    height: number;
+    panel: Vec3 | null;
+    puck: Vec3 | null;
+  } | null;
   cables: Cable[];
   // the cabinet for the wireless microphones: their charger, and the handhelds and lapels standing in it
   credenza: { pos: Vec3; rot: number; wall: Wall; mics: ('handheld' | 'lapel')[] } | null;
@@ -1074,7 +1198,8 @@ export function computeEquipment(plan: Plan, layout: Layout, d: DisplayInfo): Eq
   const speakerDrop = plan.speakerMount === 'pendant' ? rules.pendantDrop : 0;
   if (plan.speakers === 'front' || plan.speakers === 'both') {
     for (const sx of [-1, 1]) {
-      const x = sx < 0 ? -(totalW / 2 + 0.4) : rightEdge + 0.4;
+      // beside the display, but inside the room even where the display and a whiteboard take the whole wall
+      const x = Math.min(W / 2 - 0.15, sx < 0 ? totalW / 2 + 0.4 : rightEdge + 0.4) * sx;
       wallSpeakers.push([round2(x), d.centerY, frontZ + 0.1]);
       wallTargets.push([0, rules.earHeight, t.z]);
     }
@@ -1094,28 +1219,34 @@ export function computeEquipment(plan: Plan, layout: Layout, d: DisplayInfo): Eq
     let nx = Math.max(1, Math.ceil(zoneW / spacing));
     // no speaker on the centre line, where a ceiling microphone hangs
     if ((plan.mics === 'ceiling' || plan.mics === 'pendant') && nx % 2 === 1) nx += 1;
-    const nz = Math.max(2, Math.ceil(zoneL / spacing));
+    // the zone is centred on the table, but stays inside the walls: a semi-round table stands against the display wall
+    const zoneFrom = Math.max(-L / 2 + 0.2, t.z - zoneL / 2);
+    const zoneTo = Math.min(L / 2 - 0.2, t.z + zoneL / 2);
+    const nz = Math.max(2, Math.ceil((zoneTo - zoneFrom) / spacing));
     for (let i = 0; i < nx; i++) {
       for (let j = 0; j < nz; j++) {
         speakers.push([
           round2(((i + 0.5) * zoneW) / nx - zoneW / 2),
           round2(H - speakerDrop - 0.02),
-          round2(t.z + ((j + 0.5) * zoneL) / nz - zoneL / 2),
+          round2(zoneFrom + ((j + 0.5) * (zoneTo - zoneFrom)) / nz),
         ]);
       }
     }
   }
 
-  // microphones: arrays in the ceiling or hung on cords (a boardroom or classroom has at least two), microphones on
-  // the table, or a gooseneck at every second seat
+  // microphones: arrays in the ceiling, or small ones hung on cords (a boardroom or classroom has at least two),
+  // microphones on the table, or a gooseneck at every second seat
   const mics: Vec3[] = [];
+  const micFacing: number[] = [];
   let micRadius = 0;
   const micDrop = plan.mics === 'pendant' ? rules.pendantDrop : 0;
   if (plan.mics === 'ceiling' || plan.mics === 'pendant') {
     const drop = Math.max(0.5, H - micDrop - rules.earHeight);
-    micRadius = round2(drop * Math.tan((rules.ceilingMicHalfAngle * Math.PI) / 180));
+    const small = plan.mics === 'pendant';
+    const angle = small ? rules.pendantMic.halfAngle : rules.ceilingMicHalfAngle;
+    micRadius = round2(drop * Math.tan((angle * Math.PI) / 180));
     const least = plan.roomType === 'boardroom' || plan.roomType === 'training' ? 2 : 1;
-    const n = Math.max(least, Math.ceil(t.length / rules.micArrayEvery));
+    const n = Math.max(least, Math.ceil(t.length / (small ? rules.pendantMic.every : rules.micArrayEvery)));
     for (let i = 0; i < n; i++)
       mics.push([0, round2(H - micDrop - 0.02), round2(t.z + ((i + 0.5) / n - 0.5) * t.length)]);
   } else if (plan.mics === 'table') {
@@ -1130,10 +1261,15 @@ export function computeEquipment(plan: Plan, layout: Layout, d: DisplayInfo): Eq
   } else if (plan.mics === 'gooseneck') {
     micRadius = 0.9;
     layout.seats.forEach((s, i) => {
-      // the base stands on the tabletop, 15 cm in from the edge the chair faces
-      if (i % 2 === 0) mics.push([round2(s.x + Math.sin(s.rot) * 0.57), 0.78, round2(s.z + Math.cos(s.rot) * 0.57)]);
+      // the base stands on the tabletop, 15 cm in from the edge the chair faces; the neck bends back at the person
+      // in the chair, who sits across the base from it
+      if (i % 2 === 0) {
+        mics.push([round2(s.x + Math.sin(s.rot) * 0.57), 0.78, round2(s.z + Math.cos(s.rot) * 0.57)]);
+        micFacing.push(round2(Math.atan2(-Math.sin(s.rot), -Math.cos(s.rot))));
+      }
     });
   }
+  while (micFacing.length < mics.length) micFacing.push(0);
 
   // An all-in-one bar sits on the centre line of the display, above it or below it.
   let bar: Equipment['bar'] = null;
@@ -1246,16 +1382,36 @@ export function computeEquipment(plan: Plan, layout: Layout, d: DisplayInfo): Eq
   // sharing button stands on the table beside them, two for a big table
   const cable = plan.sharing === 'cable' || plan.sharing === 'both';
   const wirelessShare = plan.sharing === 'wireless' || plan.sharing === 'both';
+
+  // The presenter's podium or table brings the same connection out to the front: a panel for a laptop on a cable,
+  // and a wireless button. In a classroom the presenter's laptop plugs in there, not into the students' desks.
+  let podium: Equipment['podium'] = null;
+  if (plan.podium !== 'none') {
+    const at = podiumSpot(plan, d, layout);
+    const body = podiumBody(plan);
+    podium = {
+      kind: plan.podium,
+      pos: [at.x, 0, at.z],
+      width: body.width,
+      depth: body.depth,
+      height: body.height,
+      panel: cable ? [round2(at.x - body.width * 0.45), round2(body.height + 0.005), round2(at.z - 0.08)] : null,
+      puck: wirelessShare
+        ? [round2(at.x + body.width * 0.32), round2(body.height + 0.01), round2(at.z + body.depth * 0.2)]
+        : null,
+    };
+  }
+  const atThePodium = plan.roomType === 'training' && podium !== null;
+
   const sockets = panels.length ? panels : alongPath(layout.path, 1).map(([x, z]): Vec3 => [x, 0.765, z]);
-  const laptopInputs: Vec3[] = cable ? sockets.slice(0, 2) : [];
-  const pucks: Vec3[] = wirelessShare
-    ? alongPath(layout.path, plan.seats >= 6 ? 2 : 1).map(([x, z]): Vec3 => [round2(x + 0.2), 0.77, z])
-    : [];
+  const laptopInputs: Vec3[] = cable && !atThePodium ? sockets.slice(0, 2) : [];
+  const pucks: Vec3[] =
+    wirelessShare && !atThePodium
+      ? alongPath(layout.path, plan.seats >= 6 ? 2 : 1).map(([x, z]): Vec3 => [round2(x + 0.2), 0.77, z])
+      : [];
 
   // the rack: a box behind the display, a rack standing against a wall, or one outside the room
-  const networked =
-    (plan.mics === 'ceiling' || plan.mics === 'pendant' ? mics.length : 0) +
-    ptzCameras({ cameras } as Equipment).length;
+  const networked = (plan.mics === 'ceiling' ? mics.length : 0) + ptzCameras({ cameras } as Equipment).length;
   let rack: Equipment['rack'] = null;
   if (plan.rack !== 'none') {
     const items = rackItems(plan, { networked });
@@ -1331,19 +1487,38 @@ export function computeEquipment(plan: Plan, layout: Layout, d: DisplayInfo): Eq
   }
 
   // Cables run from the table down to the floor, along it to the wall, and up the wall to the equipment: the bar or the
-  // display, or the rack. They are drawn dashed, as if under the floor, so furniture hides them.
+  // display, or the rack. They are drawn dashed, as if under the floor, so furniture hides them. On the display wall
+  // they climb in a channel beside the display, never across it, and go into the bar or behind the display from the
+  // side. Each run has a lane of its own (a little farther out from the display) so that two runs do not lie on top of
+  // each other.
   const cables: Cable[] = [];
   const floor = 0.012;
   const lane = (n: number) => round2(frontZ + 0.06 + n * 0.05);
-  const toBox = (from: Vec3, n: number): Vec3[] => {
+  const channel = (n: number) => round2(Math.max(-W / 2 + 0.08, -(totalW / 2 + 0.1 + n * 0.04)));
+  const displayZ = round2(frontZ + 0.03); // the middle of the display's thickness
+  // from the foot of the wall, up the channel and in at the side of the bar, or behind the edge of the display
+  const upTheWall = (n: number): Vec3[] => {
+    const x = channel(n);
     const bundle = lane(n);
+    if (bar) {
+      return [
+        [x, floor, bundle],
+        [x, bar.pos[1], bundle],
+        [round2(bar.pos[0] - bar.width / 2 + 0.03), bar.pos[1], bar.pos[2]],
+      ];
+    }
+    return [
+      [x, floor, bundle],
+      [x, d.centerY, bundle],
+      [round2(-totalW / 2 + 0.03), d.centerY, displayZ],
+    ];
+  };
+  const toBox = (from: Vec3, n: number): Vec3[] => {
     if (rack && rack.mode !== 'behind') {
       const [rx, , rz] = rack.pos;
       return [from, [from[0], floor, from[2]], [from[0], floor, rz], [rx, floor, rz], [rx, 0.9, rz]];
     }
-    const y = bar ? bar.pos[1] : Math.max(0.3, displayBottom - 0.1);
-    const x = bar ? bar.pos[0] : 0;
-    return [from, [from[0], floor, from[2]], [from[0], floor, bundle], [x, floor, bundle], [x, y, bundle]];
+    return [from, [from[0], floor, from[2]], [from[0], floor, lane(n)], ...upTheWall(n)];
   };
   laptopInputs.forEach((p, i) =>
     cables.push({ kind: 'laptop', label: 'HDMI and USB-C', points: toBox([p[0], 0.77, p[2]], i).map(round3) }),
@@ -1355,19 +1530,20 @@ export function computeEquipment(plan: Plan, layout: Layout, d: DisplayInfo): Eq
       points: toBox([control[0], 0.77, control[2]], 2).map(round3),
     });
   }
+  if (podium?.panel) {
+    const [px, py, pz] = podium.panel;
+    cables.push({
+      kind: 'laptop',
+      label: `HDMI and USB-C from the ${podium.kind === 'table' ? 'presenter table' : 'podium'}`,
+      points: toBox([px, py + 0.01, pz], 4).map(round3),
+    });
+  }
   if (rack && rack.mode !== 'behind') {
     const [rx, , rz] = rack.pos;
-    const wallZ = lane(3);
     cables.push({
       kind: 'display',
       label: 'HDMI to the display',
-      points: [
-        [rx, 0.9, rz],
-        [rx, floor, rz],
-        [rx, floor, wallZ],
-        [0, floor, wallZ],
-        [0, round2(displayBottom - 0.1), wallZ],
-      ].map((p) => round3(p as Vec3)),
+      points: [[rx, 0.9, rz], [rx, floor, rz], [rx, floor, lane(3)], ...upTheWall(3)].map((p) => round3(p as Vec3)),
     });
   }
 
@@ -1379,6 +1555,7 @@ export function computeEquipment(plan: Plan, layout: Layout, d: DisplayInfo): Eq
     wallTargets,
     bar,
     mics,
+    micFacing,
     micRadius,
     micDrop,
     wireless: plan.wireless,
@@ -1387,6 +1564,7 @@ export function computeEquipment(plan: Plan, layout: Layout, d: DisplayInfo): Eq
     control,
     laptopInputs,
     pucks,
+    podium,
     cables,
     credenza,
     rack,
@@ -1427,11 +1605,12 @@ export type Analysis = {
 };
 
 // The devices powered over their network cable: the PTZ cameras and the ceiling microphone arrays (the speakers run
-// from the audio processor, and a bar or a table camera brings its own power and cable). One of them plugs straight
-// into the room's network point; two or more need a PoE switch.
+// from the audio processor, and a bar or a table camera brings its own power and cable; the small microphones on
+// cords are analog and plug into the audio processor). One of them plugs straight into the room's network point; two
+// or more need a PoE switch.
 export const ptzCameras = (gear: Equipment) => gear.cameras.filter((c) => c.kind !== 'bar' && c.kind !== 'table');
 export const poeDevices = (plan: Plan, gear: Equipment) =>
-  (plan.mics === 'ceiling' || plan.mics === 'pendant' ? gear.mics.length : 0) + ptzCameras(gear).length;
+  (plan.mics === 'ceiling' ? gear.mics.length : 0) + ptzCameras(gear).length;
 export const needsSwitch = (plan: Plan, gear: Equipment) => poeDevices(plan, gear) >= 2;
 
 const count = (cams: CameraSpec[], kind: CameraKind) => cams.filter((c) => c.kind === kind).length;
@@ -1510,16 +1689,16 @@ export function analyze(plan: Plan): Analysis {
     });
   if (plan.mics === 'pendant')
     items.push({
-      name: 'Pendant ceiling microphones, lowered on cords',
+      name: 'Hanging microphones on cords, small and square',
       qty: gear.mics.length,
-      note: 'Hung above the table; they can retract into the ceiling.',
+      note: 'About 5 in (120 mm) across, hung above the table; they can be lifted into the ceiling. They plug into the audio processor.',
     });
   if (plan.mics === 'table') items.push({ name: 'Table microphones', qty: gear.mics.length });
   if (plan.mics === 'gooseneck')
     items.push({
       name: 'Gooseneck microphones (conference system)',
       qty: gear.mics.length,
-      note: 'One for every two seats, as in courts and council rooms.',
+      note: 'One for every two seats, as in courts and council rooms. The neck bends towards the person who speaks.',
     });
   if (plan.wireless > 0)
     items.push({
@@ -1570,6 +1749,27 @@ export function analyze(plan: Plan): Analysis {
       note: 'Close-up faces of the people around the table.',
     });
   if (gear.panels.length) items.push({ name: 'Table connection panel', qty: gear.panels.length });
+  if (gear.podium) {
+    const { kind, panel, puck } = gear.podium;
+    const what = kind === 'table' ? 'presenter table' : 'presenter podium';
+    items.push({
+      name: kind === 'table' ? 'Presenter table' : 'Presenter podium',
+      qty: 1,
+      note: panel || puck ? 'Beside the display; the laptop connection is brought out to it.' : 'Beside the display.',
+    });
+    if (panel)
+      items.push({
+        name: `Connection panel for the ${what} (HDMI and USB-C)`,
+        qty: 1,
+        note: 'The presenter plugs a laptop in here.',
+      });
+    if (puck)
+      items.push({
+        name: `Wireless sharing button for the ${what}`,
+        qty: 1,
+        note: 'Plugs into a laptop; a click shares the screen.',
+      });
+  }
   if (plan.control === 'table') items.push({ name: 'Touch panel on the table', qty: 1 });
   if (plan.control === 'wall') items.push({ name: 'Touch panel on the wall', qty: 1 });
   items.push({
@@ -1968,6 +2168,9 @@ const KEYS = [
   'rackZ',
   'credenzaX',
   'credenzaZ',
+  'podium',
+  'podiumX',
+  'podiumZ',
 ] as const satisfies readonly (keyof Plan)[];
 
 export function encodePlan(plan: Plan): string {

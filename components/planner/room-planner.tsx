@@ -5,7 +5,6 @@ import {
   applyPreset,
   applyRoomType,
   applyScenario,
-  computeLayout,
   decodePlan,
   defaultPlan,
   coverageNote,
@@ -13,10 +12,11 @@ import {
   encodePlan,
   formatLength,
   fromUnit,
-  keepClear,
   limitsFor,
   moveRack,
   normalizePlan,
+  placePodium,
+  presenterAt,
   presetText,
   roomTypes,
   rules,
@@ -243,8 +243,17 @@ export default function RoomPlanner() {
   const movePresenter = useCallback(
     (x: number, z: number) =>
       setPlan((p) => {
-        const spot = keepClear(p, computeLayout(p), x, z);
+        const spot = presenterAt(p, x, z);
         return normalizePlan({ ...p, presenterX: spot.x, presenterZ: spot.z });
+      }),
+    [],
+  );
+  // the presenter's podium keeps off the furniture and the chairs, and stays in the room
+  const movePodium = useCallback(
+    (x: number, z: number) =>
+      setPlan((p) => {
+        const spot = placePodium(p, x, z);
+        return normalizePlan({ ...p, podiumX: spot.x, podiumZ: spot.z });
       }),
     [],
   );
@@ -475,6 +484,52 @@ export default function RoomPlanner() {
                     </button>
                   )}
                 </p>
+              )}
+              {plan.roomType !== 'huddle' && (
+                <>
+                  <Seg
+                    label="Podium or table for the presenter"
+                    value={plan.podium}
+                    options={[
+                      { value: 'none', label: 'None' },
+                      { value: 'lectern', label: 'Podium' },
+                      { value: 'table', label: 'Table' },
+                    ]}
+                    // a podium without a laptop connection is of little use: sharing on a cable comes with it
+                    onChange={(v) =>
+                      setPlan((p) =>
+                        normalizePlan({
+                          ...p,
+                          podium: v,
+                          sharing: v !== 'none' && p.sharing === 'none' ? 'cable' : p.sharing,
+                        }),
+                      )
+                    }
+                  />
+                  {plan.podium !== 'none' && (
+                    <p className="planner-hint">
+                      {plan.sharing === 'none'
+                        ? 'Sharing from laptops is off, so there is no laptop connection here.'
+                        : `The laptop connection comes out to it: ${
+                            plan.sharing === 'cable'
+                              ? 'a cable (HDMI and USB-C)'
+                              : plan.sharing === 'wireless'
+                                ? 'a wireless sharing button'
+                                : 'a cable (HDMI and USB-C) and a wireless sharing button'
+                          }.`}{' '}
+                      Drag it in the 3D view to move it.{' '}
+                      {(plan.podiumX !== null || plan.podiumZ !== null) && (
+                        <button
+                          type="button"
+                          className="planner-link"
+                          onClick={() => setPlan((p) => normalizePlan({ ...p, podiumX: null, podiumZ: null }))}
+                        >
+                          Back beside the display
+                        </button>
+                      )}
+                    </p>
+                  )}
+                </>
               )}
               <p className="planner-hint">
                 {layout.rows
@@ -718,7 +773,7 @@ export default function RoomPlanner() {
                     />
                   </>
                 )}
-                {(plan.mics === 'ceiling' || plan.mics === 'pendant') && (
+                {plan.mics === 'ceiling' && (
                   <Seg
                     label="Array shape"
                     value={plan.micShape}
@@ -741,12 +796,15 @@ export default function RoomPlanner() {
               <p className="planner-hint">
                 {gear.speakers.length > 0 &&
                   `${gear.speakers.length} ceiling speakers. ${coverageNote[plan.speakerCoverage]} `}
-                {(plan.mics === 'ceiling' || plan.mics === 'pendant') &&
+                {plan.mics === 'ceiling' &&
                   (staff
                     ? `${gear.mics.length} microphone array${gear.mics.length > 1 ? 's' : ''}, ${plan.micShape === 'round' ? 'round 25 in (635 mm)' : 'square 24 in (604 mm)'}, sized like the Shure MXA920. `
                     : `${gear.mics.length} ceiling microphone${gear.mics.length > 1 ? 's' : ''}. `)}
+                {plan.mics === 'pendant' &&
+                  `${gear.mics.length} small hanging microphone${gear.mics.length > 1 ? 's' : ''} on cords, about 5 in (120 mm) square. They can be lifted into the ceiling. `}
                 {plan.mics === 'table' && `${gear.mics.length} table microphone${gear.mics.length > 1 ? 's' : ''}. `}
-                {plan.mics === 'gooseneck' && `${gear.mics.length} gooseneck microphones, one for every two seats. `}
+                {plan.mics === 'gooseneck' &&
+                  `${gear.mics.length} gooseneck microphones, one for every two seats, bent towards the person who speaks. `}
                 {plan.presenter && 'The presenter always has a wireless microphone. '}
                 Coverage is a simplified sketch, not an acoustic simulation.
               </p>
@@ -1074,6 +1132,7 @@ export default function RoomPlanner() {
           view={view}
           onReady={onReady}
           onPresenterMove={movePresenter}
+          onPodiumMove={movePodium}
           onCredenzaMove={moveCredenza}
           onRackMove={moveRackTo}
         />

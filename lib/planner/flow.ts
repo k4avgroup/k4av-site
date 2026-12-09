@@ -118,7 +118,12 @@ export function signalFlow(plan: Plan, a: Analysis): Flow {
     });
   }
   if (plan.mics === 'pendant') {
-    nodes.push({ id: 'mics', column: 0, title: many(gear.mics.length, 'pendant microphone'), detail: 'on cords' });
+    nodes.push({
+      id: 'mics',
+      column: 0,
+      title: many(gear.mics.length, 'hanging microphone'),
+      detail: 'small, on cords',
+    });
   }
   if (plan.mics === 'table') nodes.push({ id: 'mics', column: 0, title: many(gear.mics.length, 'table microphone') });
   if (plan.mics === 'gooseneck') {
@@ -132,12 +137,20 @@ export function signalFlow(plan: Plan, a: Analysis): Flow {
   if (plan.wireless > 0) {
     nodes.push({ id: 'wireless', column: 0, title: `${plan.wireless}× wireless mics`, detail: 'receiver in the rack' });
   }
+  // laptops plug in at the table (a connection panel in it) and at the presenter's podium or table, if there is one
+  const atPodium = gear.podium?.panel ? (gear.podium.kind === 'table' ? 'presenter table' : 'podium') : null;
   if (plan.sharing === 'cable' || plan.sharing === 'both' || plan.tablePanels) {
     nodes.push({
       id: 'laptops',
       column: 0,
-      title: plan.tablePanels ? 'Laptops at the table' : 'Laptop on a cable',
-      detail: plan.tablePanels ? many(gear.panels.length, 'connection panel') : undefined,
+      title: plan.tablePanels
+        ? atPodium
+          ? `Laptops at the table and ${atPodium}`
+          : 'Laptops at the table'
+        : atPodium
+          ? `Laptop at the ${atPodium}`
+          : 'Laptop on a cable',
+      detail: plan.tablePanels ? many(gear.panels.length + (atPodium ? 1 : 0), 'connection panel') : undefined,
     });
   }
   nodes.push({ id: 'pdu', column: 0, title: 'Power distribution', detail: 'mains, in the rack' });
@@ -210,7 +223,7 @@ export function signalFlow(plan: Plan, a: Analysis): Flow {
   link('bar', 'system', 'USB audio', 'audio');
   // cameras and ceiling microphones are network devices: data and power over one cable
   link('cameras', 'switch', 'PoE', 'video');
-  if (plan.mics === 'ceiling' || plan.mics === 'pendant') link('mics', 'switch', 'PoE', 'audio');
+  if (plan.mics === 'ceiling') link('mics', 'switch', 'PoE', 'audio');
   if (has('cameras')) {
     const via = has('switch') ? 'switch' : 'cameras';
     link(via, 'system', has('switch') ? 'video' : 'USB / net', 'video');
@@ -218,15 +231,10 @@ export function signalFlow(plan: Plan, a: Analysis): Flow {
   }
   link('tableCamera', 'system', 'USB', 'video');
 
-  const networked = plan.mics === 'ceiling' || plan.mics === 'pendant';
+  // a ceiling array is a network device; the table, gooseneck and small hanging microphones are analog
+  const networked = plan.mics === 'ceiling';
   if (plan.dsp) {
-    link(
-      'mics',
-      'processor',
-      networked ? 'network audio' : 'audio',
-      'audio',
-      plan.mics === 'table' || plan.mics === 'gooseneck',
-    );
+    link('mics', 'processor', networked ? 'network audio' : 'audio', 'audio', !networked);
     link('wireless', 'processor', 'audio', 'audio', true);
     link('processor', 'system', 'USB audio', 'audio');
   } else {
@@ -261,7 +269,7 @@ export function signalFlow(plan: Plan, a: Analysis): Flow {
 
   // power: the mains through the distribution unit, and PoE from the switch to the cameras and microphones
   link('cameras', 'switch', 'PoE power', 'power');
-  if (plan.mics === 'ceiling' || plan.mics === 'pendant') link('mics', 'switch', 'PoE power', 'power');
+  if (plan.mics === 'ceiling') link('mics', 'switch', 'PoE power', 'power');
   for (const [id, label] of [
     ['system', 'mains'],
     ['switch', 'mains'],

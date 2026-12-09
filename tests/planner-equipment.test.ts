@@ -10,8 +10,11 @@ import {
   defaultPlan,
   displaySizes,
   encodePlan,
+  needsSwitch,
   normalizePlan,
+  poeDevices,
   ptzCameras,
+  roomTypes,
   rules,
   type Plan,
   type RoomType,
@@ -198,13 +201,43 @@ test('table microphones, gooseneck and microphones on cords are counted from the
   const hung = analyze(plan({ mics: 'pendant' })).gear;
   assert.equal(flush.micDrop, 0);
   assert.equal(hung.micDrop, rules.pendantDrop);
-  assert.equal(hung.mics.length, flush.mics.length);
+  // small microphones hear a smaller circle each, so a table gets more of them than of the big arrays
+  assert.ok(hung.mics.length > flush.mics.length, `${hung.mics.length} small ones against ${flush.mics.length} arrays`);
   assert.ok(hung.mics[0][1] < flush.mics[0][1], 'lowered on cords');
   assert.ok(hung.micRadius < flush.micRadius, 'closer to the people, so it hears a smaller area');
   assert.ok(analyze(plan({ roomType: 'boardroom', mics: 'pendant', seats: 8 })).gear.mics.length >= 2);
-  const arrays = names(plan({ mics: 'pendant' })).find((n) => n.startsWith('Pendant'));
-  assert.ok(arrays, 'listed');
+  const small = names(plan({ mics: 'pendant' })).find((n) => n.startsWith('Hanging microphones'));
+  assert.ok(small, 'listed as small hanging microphones');
+  assert.ok(!names(plan({ mics: 'pendant' })).some((n) => n.includes('array')), 'not an array');
   assert.ok(names(plan({ mics: 'gooseneck' })).some((n) => n.startsWith('Gooseneck')));
+});
+
+test('microphones on cords are small, square and on cords, and plug into the audio processor, not the network', () => {
+  const { size, depth } = rules.pendantMic;
+  assert.ok(size <= 0.15 && size >= 0.08, 'about 120 mm across');
+  assert.ok(size < rules.micArray.square.size / 3, 'far smaller than a ceiling array');
+  assert.ok(depth <= 0.06);
+  // the shape choice belongs to the ceiling arrays; the small ones are always square
+  for (const micShape of ['square', 'round'] as const) {
+    const a = analyze(plan({ mics: 'pendant', micShape }));
+    assert.equal(a.gear.micDrop, rules.pendantDrop);
+    assert.ok(a.items.some((i) => i.name.startsWith('Hanging microphones')));
+    assert.ok(!a.items.some((i) => i.name.includes('array')), 'no array in the list');
+  }
+  // analog: no PoE for them, so they alone never call for a PoE switch
+  const quiet = { cameras: 'none', bar: 'none', roomType: 'boardroom' };
+  const hung = plan({ ...quiet, mics: 'pendant' });
+  const g = analyze(hung).gear;
+  assert.ok(g.mics.length >= 2);
+  assert.equal(poeDevices(hung, g), 0, 'analog microphones are not network devices');
+  assert.equal(needsSwitch(hung, g), false);
+  const arrays = plan({ ...quiet, mics: 'ceiling' });
+  assert.ok(poeDevices(arrays, analyze(arrays).gear) >= 2, 'ceiling arrays are');
+  // a long table gets one every 2.4 m, spread along it, with none outside it
+  const long = analyze(plan({ roomType: 'boardroom', mics: 'pendant', seats: 16, length: 12, width: 8 }));
+  const t = long.layout.table;
+  assert.equal(long.gear.mics.length, Math.ceil(t.length / rules.pendantMic.every));
+  for (const m of long.gear.mics) assert.ok(m[2] >= t.z - t.length / 2 && m[2] <= t.z + t.length / 2, 'over the table');
 });
 
 test('gooseneck and table microphones stand on the tabletop, whatever the table', () => {
@@ -413,7 +446,7 @@ test('the signal flow follows the new devices', () => {
   });
   const { nodes, links } = signalFlow(p, analyze(p));
   const title = (id: string) => nodes.find((n) => n.id === id)?.title ?? '';
-  assert.ok(title('mics').includes('pendant'));
+  assert.ok(title('mics').includes('hanging'));
   assert.ok(title('wireless').startsWith('4×'));
   assert.ok(title('wallSpeakers').includes('wall') && title('speakers').includes('ceiling'));
   assert.ok(nodes.find((n) => n.id === 'speakers')?.detail?.includes('cords'));
@@ -485,4 +518,49 @@ test('every package of every room draws, lists and flows without gaps, with ever
       }
     }
   }
+});
+
+test('no device, speaker, microphone, camera or cable stands outside the walls of the room, whatever the table', () => {
+  const reach = (p: Plan) => {
+    const g = analyze(p).gear;
+    const spots: [string, number[]][] = [];
+    for (const [name, list] of [
+      ['ceiling speaker', g.speakers],
+      ['wall speaker', g.wallSpeakers],
+      ['microphone', g.mics],
+    ] as const) {
+      for (const at of list) spots.push([name, at]);
+    }
+    for (const c of g.cameras) spots.push([`${c.kind} camera`, c.pos]);
+    for (const [name, one] of [
+      ['credenza', g.credenza],
+      ['podium', g.podium],
+      ['bar', g.bar],
+    ] as const) {
+      if (one) spots.push([name, one.pos]);
+    }
+    // a rack outside the room, or in the wall behind the display, and the cables that lead to it, may stand past the wall
+    if (g.rack?.mode === 'room') spots.push(['rack', g.rack.pos]);
+    if (!g.rack || g.rack.mode === 'room')
+      for (const c of g.cables) for (const at of c.points) spots.push(['cable', at]);
+    return spots;
+  };
+  let looked = 0;
+  for (const type of ['huddle', 'conference', 'boardroom', 'training'] as const) {
+    for (const shape of roomTypes[type].shapes) {
+      for (const preset of ['essential', 'standard', 'premium'] as const) {
+        for (const extra of [{}, { podium: 'table' }, { mics: 'pendant' }, { mics: 'gooseneck' }, { displays: 2 }]) {
+          const p = room(type, preset, { shape, ...extra });
+          for (const [name, at] of reach(p)) {
+            looked++;
+            const label = `${type} ${shape} ${preset} ${JSON.stringify(extra)}: ${name} at ${at.map((n) => n.toFixed(2))}`;
+            // 12 cm: the thickness of a device on the wall
+            assert.ok(Math.abs(at[0]) <= p.width / 2 + 0.12, `${label} is past a side wall`);
+            assert.ok(Math.abs(at[2]) <= p.length / 2 + 0.12, `${label} is past the front or back wall`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(looked > 3000, `a great many positions were looked at: ${looked}`);
 });

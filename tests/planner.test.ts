@@ -802,12 +802,13 @@ test('the signal flow tells video, audio and control apart, and analog from digi
       const wirelessLink = links.find((l) => l.from === 'wireless');
       assert.equal(wirelessLink?.signal, 'audio');
       assert.equal(wirelessLink?.analog, true, 'a wireless receiver gives an analog line');
-      if (mics === 'table' || mics === 'gooseneck')
+      if (mics === 'table' || mics === 'gooseneck' || mics === 'pendant')
         assert.equal(find(links, 'mics', 'processor')?.analog, true, `${mics} microphones are analog`);
-      if (mics === 'ceiling' || mics === 'pendant') {
+      if (mics === 'ceiling') {
         assert.equal(find(links, 'mics', 'processor')?.analog, false, 'ceiling arrays are on the network');
         assert.equal(find(links, 'mics', 'switch')?.signal, 'audio');
       }
+      if (mics === 'pendant') assert.equal(find(links, 'mics', 'switch'), undefined, 'small ones need no PoE');
       // the amplifier sits between the processor and the speakers, with an analog line to them
       if (speakers === 'front' || speakers === 'both') {
         assert.equal(find(links, 'processor', 'amp')?.analog, true, 'the amplifier is fed an analog line');
