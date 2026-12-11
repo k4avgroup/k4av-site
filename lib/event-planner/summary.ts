@@ -98,18 +98,13 @@ export function clientList(plan: EventPlan, a: Analysis): ListLine[] {
   const by = (role: string) => a.fixtures.filter((f) => f.role === role).length;
   const stage = [
     by('front') ? `${by('front')} front` : '',
-    by('far') ? `${by('far')} from the back of the hall` : '',
+    by('far') ? `${by('far')} from the hall` : '',
     by('back') ? `${by('back')} back` : '',
-    by('mover') ? count(by('mover'), 'moving head') : '',
   ].filter(Boolean);
   if (stage.length) add('Stage lighting', stage.join(', '));
+  if (by('mover')) add('Moving heads', String(by('mover')));
   if (by('uplight')) add('Uplighting', count(by('uplight'), 'light'));
-  if (a.trusses.length) {
-    const names = { front: 'in front', back: 'over the back of the stage', far: 'at the back of the hall' } as const;
-    const where = a.trusses.map((t) => names[t.id]);
-    const list = where.length > 1 ? `${where.slice(0, -1).join(', ')} and ${where[where.length - 1]}` : where[0];
-    add('Truss', `${list}, ${a.trusses[0].flown ? 'hung from the ceiling' : 'on towers'}`);
-  }
+  if (a.trusses.length) add('Truss', trussText(a));
   if (a.desk) add('Technical desk', 'in the hall');
   const crew = [
     plan.sound !== 'none' ? 'audio' : '',
@@ -118,6 +113,17 @@ export function clientList(plan: EventPlan, a: Analysis): ListLine[] {
   ].filter(Boolean);
   if (crew.length) add('Our crew', `${crew.join(', ')} ${crew.length === 1 ? 'operator' : 'operators'}`);
   return lines;
+}
+
+// Which trusses there are and what holds them, short enough for one line of the cover.
+function trussText(a: Analysis): string {
+  const names = { front: 'front', back: 'upstage', far: 'rear' } as const;
+  const join = (list: string[]) =>
+    list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list.join('');
+  const towers = join(a.trusses.filter((t) => !t.flown).map((t) => names[t.id]));
+  const hung = join(a.trusses.filter((t) => t.flown).map((t) => names[t.id]));
+  if (towers && hung) return `${towers} on towers, ${hung} hung`;
+  return towers ? `${towers}, on towers` : `${hung}, hung from the ceiling`;
 }
 
 // The first lines of the request message, in the client's own words.

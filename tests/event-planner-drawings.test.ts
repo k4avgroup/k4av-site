@@ -12,6 +12,7 @@ import {
   type EventPlan,
 } from '../lib/event-planner/model.ts';
 import { buildEventCover, buildEventSheets } from '../lib/event-planner/sheet.ts';
+import { clientList } from '../lib/event-planner/summary.ts';
 import { anyPlan, series } from './event-plans.ts';
 
 const base = normalizePlan(defaultPlan);
@@ -178,6 +179,17 @@ test('each printed sheet holds its drawings at a standard scale, on paper in the
     const cover = buildEventCover(plan, a, '2026-01-01', sheets.length + 1, ['K4 AV Group']);
     assert.ok(cover.list.y + 26 + cover.list.row * cover.list.items.length <= cover.rule, `${label} cover list fits`);
     assert.ok(cover.block.lines.some((l) => l.text.includes(`Sheet 1 of ${sheets.length + 1}`)));
+  }
+});
+
+test('the cover shows every line of the list in full', () => {
+  const r = series(21);
+  const plans = [...events.map((e) => e.plan), ...Array.from({ length: 2000 }, () => anyPlan(r))];
+  for (const plan of plans) {
+    const a = analyze(plan);
+    const { list, rule } = buildEventCover(plan, a, '2026-01-01', 4, ['K4 AV Group']);
+    assert.deepEqual(list.items, clientList(plan, a), 'nothing is cut short');
+    assert.ok(list.row >= 18 && list.y + 26 + list.row * list.items.length <= rule, `row ${list.row}`);
   }
 });
 
