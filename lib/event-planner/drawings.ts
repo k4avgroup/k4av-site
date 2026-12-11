@@ -261,6 +261,8 @@ const projectorKey = {
   truss: 'PR projector on the front truss',
   back: 'PR projector on the rear truss',
 } as const;
+// the key to the projectors drawn: one line for each way they are set up
+const projectorLegend = (list: Analysis['projectors']) => [...new Set(list.map((p) => projectorKey[p.spot]))];
 
 // The number of each column of people along the audience, front to back.
 const rowsOf = (chairs: { z: number }[]) =>
@@ -373,7 +375,7 @@ export function floorPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOption
     kinds.has('delay') ? 'DL delay speaker' : '',
     a.subs.length ? 'SB subwoofers' : '',
     a.monitors.length ? 'SM stage monitors' : '',
-    a.projectors.length ? projectorKey[a.projectors[0].spot] : '',
+    ...projectorLegend(a.projectors),
     a.cameras.length ? 'C camera' : '',
     a.trusses.some((t) => t.towers.length) ? 'T truss tower' : '',
     a.lectern ? 'L lectern' : '',
@@ -566,7 +568,7 @@ export function riggingPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
     a.trusses.some((t) => t.towers.length) ? 'dark squares: truss towers' : '',
     a.trusses.some((t) => t.flown) || a.fixtures.some((f) => f.on === 'ceiling') ? 'dark dots: hanging points' : '',
     a.fixtures.some((f) => f.on === 'wall') ? 'short lines: wall brackets' : '',
-    hung.length ? projectorKey[hung[0].spot] : '',
+    ...projectorLegend(hung),
     a.speakers.some((p) => p.kind === 'array') ? 'LA line array' : '',
     a.fixtures.some((f) => f.on === 'truss') ? `lights ${plan.mount === 'hung' ? 'under' : 'on top of'} the truss` : '',
     ...keyed,
@@ -704,7 +706,7 @@ export function frontElevation(plan: EventPlan, a: Analysis, opts: EventDrawingO
     a.lectern ? 'L lectern' : '',
     a.speakers.some((p) => p.kind === 'array') ? 'LA line array' : '',
     a.speakers.some((p) => p.kind === 'stand') ? 'SP speaker on a stand' : '',
-    inView.length ? projectorKey[inView[0].spot] : '',
+    ...projectorLegend(inView),
     a.fixtures.length ? 'yellow: lights' : '',
     plan.drape ? 'dashed: drape' : '',
     front && back ? 'the upstage truss is behind the front one' : '',

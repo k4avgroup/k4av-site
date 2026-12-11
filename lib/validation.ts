@@ -41,10 +41,11 @@ export const inquirySchema = z
       .max(50)
       .default([]),
     shopItemId: z.string().max(100).optional(),
-    // a room plan from the planner, in the same short code as its link; the server turns it into the full estimate
+    // a room or event plan from the planner, in the same short code as its link; the server turns it into the full
+    // estimate. A room plan stays short; an event plan with many things dragged to other places is longer (see below).
     plan: z
       .string()
-      .max(2000)
+      .max(8000)
       .regex(/^[A-Za-z0-9_-]+$/)
       .optional(),
     website: z.string().max(200).default(''),
@@ -56,6 +57,7 @@ export const inquirySchema = z
     if (v.preferredContact === 'Phone' && !v.phone) issue('phone', 'A phone number is required for phone contact');
     if (v.kind !== 'rental' && v.message.length < 15) issue('message', 'Please provide at least 15 characters');
     if (v.kind === 'contact' && !v.topic) issue('topic', 'Choose what your message is about');
+    if (v.plan && v.plan.length > 2000 && v.division !== 'events') issue('plan', 'The plan code is too long');
     if (v.kind === 'quote') {
       if (!v.service) issue('service', 'Select a service');
     }

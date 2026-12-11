@@ -1,11 +1,13 @@
 // Random events for the tests: any combination of choices, with sizes also beyond what is allowed.
 import {
+  analyze,
   backMounts,
   farMounts,
   frontMounts,
   normalizePlan,
   projectorSpots,
   screenWidths,
+  type Analysis,
   type EventPlan,
 } from '../lib/event-planner/model.ts';
 
@@ -19,12 +21,28 @@ export function series(seed: number) {
   };
 }
 
+// The names of everything in a hall that can be dragged somewhere else.
+export function movable(a: Analysis): string[] {
+  return [
+    ...(a.lectern ? ['lectern'] : []),
+    ...(a.panel ? ['panel'] : []),
+    ...a.speakers.map((s) => s.id),
+    ...a.subs.map((_, i) => `sub${i}`),
+    ...a.monitors.map((_, i) => `mon${i}`),
+    ...a.cameras.map((c) => c.id),
+    ...new Set(a.fixtures.map((f) => f.move)),
+    ...a.projectors.map((p) => `pj${p.screen}`),
+    ...a.seating.chairs.flatMap((c) => (c.id ? [c.id] : [])),
+    ...a.seating.tables.map((t) => t.id),
+  ];
+}
+
 export function anyPlan(r: () => number): EventPlan {
   const pick = <T>(list: readonly T[]) => list[Math.floor(r() * list.length)];
   const between = (lo: number, hi: number) => lo + r() * (hi - lo);
   const whole = (lo: number, hi: number) => Math.floor(between(lo, hi + 1));
   const chance = () => r() < 0.5;
-  return normalizePlan({
+  const plan = normalizePlan({
     unit: pick(['m', 'ft']),
     length: between(6, 90),
     width: between(5, 70),
@@ -49,6 +67,7 @@ export function anyPlan(r: () => number): EventPlan {
     sides: pick(['none', 'projection', 'led']),
     sideWidth: chance() ? null : pick(screenWidths.m),
     projector: pick([...projectorSpots, 'near', 'far']),
+    sideProjector: pick([...projectorSpots, 'near', 'far']),
     projectorThrow: chance() ? null : between(-5, 60),
     cameras: whole(0, 3),
     sound: pick(['none', 'stands', 'array']),
@@ -69,4 +88,15 @@ export function anyPlan(r: () => number): EventPlan {
     trussHold: pick(['towers', 'flown']),
     trussHeight: chance() ? null : between(2, 20),
   });
+  // in half of them, some of what is in the hall is dragged somewhere else, also beyond what it may reach
+  return chance() ? plan : dragSome(plan, r, whole(1, 14));
+}
+
+// A plan with some of what is in the hall dragged to random places, in the hall or beyond it.
+export function dragSome(plan: EventPlan, r: () => number, count: number): EventPlan {
+  const names = movable(analyze(plan));
+  const moves: Record<string, [number, number]> = {};
+  for (let n = count; n > 0 && names.length; n--)
+    moves[names[Math.floor(r() * names.length)]] = [(r() - 0.5) * 120, (r() - 0.5) * 140];
+  return normalizePlan({ ...plan, moves });
 }

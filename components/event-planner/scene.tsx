@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import {
   AdditiveBlending,
@@ -9,6 +9,7 @@ import {
   CapsuleGeometry,
   CylinderGeometry,
   DoubleSide,
+  ExtrudeGeometry,
   Float32BufferAttribute,
   type InstancedMesh,
   type Mesh,
@@ -18,6 +19,7 @@ import {
   Plane,
   Raycaster,
   RepeatWrapping,
+  Shape,
   SphereGeometry,
   SRGBColorSpace,
   TOUCH,
@@ -28,6 +30,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ClipContext, ConeVolume, Draggable, facing, Outline } from '@/components/planner/three-kit';
 import {
+  arrayBoxes,
   drapeHeight,
   drapeWidth,
   drapeZ,
@@ -290,7 +293,17 @@ function useDisposal<T extends { dispose: () => void }>(thing: T): T {
   return thing;
 }
 
-function Instances({ geometry, color, places }: { geometry: BufferGeometry; color: string; places: Place[] }) {
+function Instances({
+  geometry,
+  color,
+  places,
+  onGrab,
+}: {
+  geometry: BufferGeometry;
+  color: string;
+  places: Place[];
+  onGrab?: (index: number, e: ThreeEvent<PointerEvent>) => void;
+}) {
   const ref = useRef<InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
   useLayoutEffect(() => {
@@ -310,7 +323,18 @@ function Instances({ geometry, color, places }: { geometry: BufferGeometry; colo
   if (!places.length) return null;
   return (
     // an instanced mesh has room for a fixed number, so another number means another mesh
-    <instancedMesh key={places.length} ref={ref} args={[geometry, undefined, places.length]}>
+    <instancedMesh
+      key={places.length}
+      ref={ref}
+      args={[geometry, undefined, places.length]}
+      onPointerDown={
+        onGrab
+          ? (e) => {
+              if (e.instanceId !== undefined) onGrab(e.instanceId, e);
+            }
+          : undefined
+      }
+    >
       <meshStandardMaterial color={color} />
     </instancedMesh>
   );
@@ -369,7 +393,16 @@ function crowd(plan: EventPlan, a: Analysis): Place[] {
   return out;
 }
 
-function Audience({ plan, a }: { plan: EventPlan; a: Analysis }) {
+function Audience({ plan, a, onMove }: { plan: EventPlan; a: Analysis; onMove: Moved }) {
+  const { grab } = useGrab();
+  // dragged, a chair or a table is held at the height of its seat or its top
+  const taking =
+    <T extends { id?: string; x: number; z: number }>(list: T[], y: number) =>
+    (i: number, e: ThreeEvent<PointerEvent>) => {
+      const item = list[i];
+      const id = item?.id;
+      if (id) grab(e, [item.x, y, item.z], (x, z) => onMove(id, x, z));
+    };
   const chair = useDisposal(useMemo(() => chairShape(), []));
   const person = useDisposal(useMemo(() => personShape(), []));
   const cocktail = useDisposal(useMemo(() => cocktailShape(), []));
@@ -385,18 +418,20 @@ function Audience({ plan, a }: { plan: EventPlan; a: Analysis }) {
   const people = useMemo(() => crowd(plan, a), [plan, a]);
   return (
     <>
-      <Instances geometry={chair} color="#8a93a3" places={chairs} />
+      <Instances geometry={chair} color="#8a93a3" places={chairs} onGrab={taking(chairs, 0.5)} />
       <Instances
         geometry={roundShape}
         color="#e6e1d6"
         places={useMemo(() => rounds.map((t) => ({ x: t.x, y: 0.375, z: t.z })), [rounds])}
+        onGrab={taking(rounds, 0.75)}
       />
       <Instances
         geometry={deskShape}
         color="#d8d2c4"
         places={useMemo(() => desks.map((t) => ({ x: t.x, y: 0.375, z: t.z })), [desks])}
+        onGrab={taking(desks, 0.75)}
       />
-      <Instances geometry={cocktail} color="#d8d2c4" places={high} />
+      <Instances geometry={cocktail} color="#d8d2c4" places={high} onGrab={taking(high, 1)} />
       <Instances geometry={person} color="#8493ab" places={people} />
     </>
   );
@@ -564,31 +599,66 @@ function Stage({ a }: { a: Analysis }) {
   );
 }
 
-function Lectern({ x, z, y, mic }: { x: number; z: number; y: number; mic: boolean }) {
+// The lectern with the person who speaks behind it, on the stage side: its reading desk slopes up toward them and the
+// microphone bends toward their mouth, so both look at whoever stands on the stage and face away from the guests.
+function Lectern({ mic }: { mic: boolean }) {
   const { width, depth, height } = rules.lectern;
+  const person = useDisposal(useMemo(() => personShape(), []));
   return (
-    <group position={[x, y, z]}>
+    <>
       <mesh position={[0, (height - 0.08) / 2, 0]}>
         <boxGeometry args={[width, height - 0.08, depth]} />
         <meshStandardMaterial color="#9c7a55" />
       </mesh>
-      <mesh position={[0, height - 0.04, 0.02]} rotation={[0.18, 0, 0]}>
+      <mesh position={[0, height - 0.04, -0.02]} rotation={[-0.18, 0, 0]}>
         <boxGeometry args={[width + 0.06, 0.04, depth + 0.06]} />
         <meshStandardMaterial color="#c8a27a" />
       </mesh>
       {mic && (
         <>
-          <mesh position={[0, height + 0.17, 0.02]} rotation={[0.35, 0, 0]}>
+          <mesh position={[0, height + 0.17, -0.02]} rotation={[-0.35, 0, 0]}>
             <cylinderGeometry args={[0.008, 0.008, 0.34, 8]} />
             <meshStandardMaterial color="#1b1f26" />
           </mesh>
-          <mesh position={[0, height + 0.34, 0.085]}>
+          <mesh position={[0, height + 0.34, -0.085]}>
             <sphereGeometry args={[0.028, 12, 10]} />
             <meshStandardMaterial color="#1b1f26" />
           </mesh>
         </>
       )}
-    </group>
+      <mesh geometry={person} position={[0, 0, -0.42]}>
+        <meshStandardMaterial color="#8493ab" />
+      </mesh>
+    </>
+  );
+}
+
+// A stage monitor: a wedge whose sloping face looks up and back, at whoever stands on the stage behind it.
+function Wedge() {
+  const wedge = useDisposal(
+    useMemo(() => {
+      // seen from the side, with the hall's z turned the other way: low at the front (toward the stage), high at the back
+      const side = new Shape();
+      side.moveTo(-0.25, 0);
+      side.lineTo(0.25, 0);
+      side.lineTo(0.25, 0.14);
+      side.lineTo(-0.25, 0.34);
+      side.closePath();
+      return new ExtrudeGeometry(side, { depth: 0.56, bevelEnabled: false })
+        .rotateY(Math.PI / 2)
+        .translate(-0.28, 0, 0);
+    }, []),
+  );
+  return (
+    <>
+      <mesh geometry={wedge}>
+        <meshStandardMaterial color="#1a1e25" />
+      </mesh>
+      <mesh position={[0, 0.244, -0.002]} rotation={[-Math.PI / 2 - Math.atan2(0.2, 0.5), 0, 0]}>
+        <planeGeometry args={[0.5, 0.5385]} />
+        <meshStandardMaterial color="#2f9e68" />
+      </mesh>
+    </>
   );
 }
 
@@ -808,74 +878,171 @@ function Drop({ at, to }: { at: Vec3; to: number }) {
   );
 }
 
-// Something that slides along the hall at its own height, dragged with the mouse or a finger from any view that shows
-// the length of the hall.
-function Slide({
-  at,
-  range,
-  onMove,
-  children,
-}: {
-  at: Vec3;
-  range: readonly [number, number];
-  onMove: (z: number) => void;
-  children: ReactNode;
-}) {
+// ---------------------------------------------------------------- taking hold of things
+
+type Moved = (name: string, x: number, z: number) => void;
+
+// Taking hold of something and dragging it over the hall, with the mouse or a finger, from any view that looks down on
+// it. The pointer moves it over a flat plane at its own height; the plan decides how far it may go. A plane seen edge-on
+// (Front, Side, Seat) says nothing about where the pointer is, so there the picture is moved instead.
+function useGrab() {
   const get = useThree((s) => s.get);
-  const stop = useRef<(() => void) | null>(null);
-  useEffect(() => () => stop.current?.(), []);
-  const [x, y, z] = at;
-  const grab = (e: ThreeEvent<PointerEvent>) => {
-    e.stopPropagation();
-    const { gl, camera } = get();
-    const orbit = get().controls as OrbitControls | null;
-    const ray = new Raycaster();
-    // where along the rail the pointer is: the point of the rail nearest to the line of sight
-    const along = (ev: { clientX: number; clientY: number }) => {
-      const r = gl.domElement.getBoundingClientRect();
-      ray.setFromCamera(
-        new Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, 1 - ((ev.clientY - r.top) / r.height) * 2),
-        camera,
-      );
-      const { origin, direction } = ray.ray;
-      const open = 1 - direction.z * direction.z;
-      if (open < 0.06) return null; // looking down the rail: the view says nothing about the distance
-      const to = new Vector3(x, y, 0).sub(origin);
-      return (direction.z * direction.dot(to) - to.z) / open;
-    };
-    const start = along(e.nativeEvent);
-    if (start === null) return;
-    const move = (ev: PointerEvent) => {
-      const p = along(ev);
-      if (p !== null) onMove(Math.min(range[1], Math.max(range[0], z + p - start)));
-    };
-    const end = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', end);
-      window.removeEventListener('pointercancel', end);
-      if (orbit) orbit.enabled = true;
-      gl.domElement.style.cursor = '';
-      stop.current = null;
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', end);
-    stop.current = end;
-    if (orbit) orbit.enabled = false;
-    gl.domElement.style.cursor = 'grabbing';
-  };
+  const held = useRef<(() => void) | null>(null);
+  useEffect(() => () => held.current?.(), []);
+  const grab = useCallback(
+    (e: ThreeEvent<PointerEvent>, at: Vec3, onMove: (x: number, z: number) => void, done?: () => void): boolean => {
+      const { gl, camera } = get();
+      const ray = new Raycaster();
+      const ndc = new Vector2();
+      const hit = new Vector3();
+      const plane = new Plane(new Vector3(0, 1, 0), -at[1]);
+      const aim = (ev: { clientX: number; clientY: number }) => {
+        const r = gl.domElement.getBoundingClientRect();
+        ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, 1 - ((ev.clientY - r.top) / r.height) * 2);
+        ray.setFromCamera(ndc, camera);
+        return Math.abs(ray.ray.direction.y) < 0.2 ? null : ray.ray.intersectPlane(plane, hit);
+      };
+      const start = aim(e.nativeEvent);
+      if (!start) return false;
+      e.stopPropagation();
+      // it is held where it was taken, not by its middle
+      const dx = at[0] - start.x;
+      const dz = at[2] - start.z;
+      const orbit = get().controls as OrbitControls | null;
+      const move = (ev: PointerEvent) => {
+        const p = aim(ev);
+        if (p) onMove(p.x + dx, p.z + dz);
+      };
+      const end = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', end);
+        window.removeEventListener('pointercancel', end);
+        if (orbit) orbit.enabled = true;
+        gl.domElement.style.cursor = '';
+        held.current = null;
+        done?.();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
+      held.current = end;
+      if (orbit) orbit.enabled = false;
+      gl.domElement.style.cursor = 'grabbing';
+      return true;
+    },
+    [get],
+  );
+  return { grab, held };
+}
+
+// An invisible grip over something that can be moved: it lights up under the pointer, and the thing goes where it is
+// dragged. `at` is the middle of the thing, and the height of the plane it slides on.
+function Handle({ name, at, size, onMove }: { name: string; at: Vec3; size: Vec3; onMove: Moved }) {
+  const { grab, held } = useGrab();
+  const get = useThree((s) => s.get);
+  const [lit, setLit] = useState(false);
   return (
-    <group
-      onPointerDown={grab}
-      onPointerOver={() => {
-        if (!stop.current) get().gl.domElement.style.cursor = 'grab';
+    <mesh
+      position={at}
+      onPointerDown={(e) => {
+        if (
+          grab(
+            e,
+            at,
+            (x, z) => onMove(name, x, z),
+            () => setLit(false),
+          )
+        )
+          setLit(true);
+      }}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        setLit(true);
+        if (!held.current) get().gl.domElement.style.cursor = 'grab';
       }}
       onPointerOut={() => {
-        if (!stop.current) get().gl.domElement.style.cursor = '';
+        if (held.current) return;
+        setLit(false);
+        get().gl.domElement.style.cursor = '';
       }}
     >
-      {children}
-    </group>
+      <boxGeometry args={size} />
+      <meshBasicMaterial color="#6aa5ff" transparent opacity={lit ? 0.3 : 0} depthWrite={false} />
+    </mesh>
+  );
+}
+
+// A grip over everything in the hall that may be moved, except the chairs and tables, which are taken by themselves.
+function Grips({ a, onMove }: { a: Analysis; onMove: Moved }) {
+  const { stage, lectern, panel, speakers, subs, monitors, cameras, fixtures, projectors } = a;
+  const h = stage.height;
+  const seats = panel?.seats ?? [];
+  const across = seats.length ? Math.max(...seats.map((s) => s.x)) - Math.min(...seats.map((s) => s.x)) : 0;
+  return (
+    <>
+      {lectern && <Handle name="lectern" at={[lectern.x, h + 0.9, lectern.z]} size={[1, 1.8, 1.4]} onMove={onMove} />}
+      {panel && seats.length > 0 && (
+        <Handle
+          name="panel"
+          at={[
+            panel.table ? panel.table.x : (Math.max(...seats.map((s) => s.x)) + Math.min(...seats.map((s) => s.x))) / 2,
+            h + 0.7,
+            panel.table ? panel.table.z : seats[0].z,
+          ]}
+          size={[across + 1.1, 1.4, 1.7]}
+          onMove={onMove}
+        />
+      )}
+      {speakers.map((s) => {
+        const [x, y, z] = s.pos;
+        const size: Vec3 =
+          s.kind === 'array'
+            ? [1, s.top - s.bottom + 0.3, 0.9]
+            : s.kind === 'delay'
+              ? [0.7, 0.9, 0.7]
+              : [0.8, 2.6, 0.8];
+        return <Handle key={s.id} name={s.id} at={[x, s.kind === 'stand' ? 1.3 : y, z]} size={size} onMove={onMove} />;
+      })}
+      {subs.map((p, i) => (
+        <Handle
+          key={`sub${i}`}
+          name={`sub${i}`}
+          at={[p[0], p[1] + rules.sub.h / 2, p[2]]}
+          size={[0.8, 0.7, 0.85]}
+          onMove={onMove}
+        />
+      ))}
+      {monitors.map((m, i) => (
+        <Handle
+          key={`mon${i}`}
+          name={`mon${i}`}
+          at={[m[0], m[1] + 0.15, m[2]]}
+          size={[0.7, 0.4, 0.6]}
+          onMove={onMove}
+        />
+      ))}
+      {cameras.map((c) => (
+        <Handle
+          key={c.id}
+          name={c.id}
+          at={[c.pos[0], c.where === 'back' ? 1 : c.pos[1], c.pos[2]]}
+          size={c.where === 'back' ? [0.7, 2, 0.7] : [0.5, 0.5, 0.6]}
+          onMove={onMove}
+        />
+      ))}
+      {fixtures.map((f) => (
+        <Handle
+          key={f.id}
+          name={f.move}
+          at={[f.pos[0], f.pos[1] + (f.role === 'uplight' ? 0 : 0.05), f.pos[2]]}
+          size={f.role === 'uplight' ? [0.4, 0.4, 0.4] : [0.5, 0.5, 0.5]}
+          onMove={onMove}
+        />
+      ))}
+      {projectors.map((p) => (
+        <Handle key={p.screen} name={`pj${p.screen}`} at={p.pos} size={[0.7, 0.5, 0.8]} onMove={onMove} />
+      ))}
+    </>
   );
 }
 
@@ -1020,24 +1187,22 @@ function LineArray({
   const { box: h, width, depth } = rules.array;
   const hung = speaker.flown;
   const top = speaker.top;
+  // each box looks a little further down than the one above it and tucks back toward the stage: a J, not a banana
+  const boxes = useMemo(() => arrayBoxes(speaker.boxes, top), [speaker.boxes, top]);
   return (
     <group position={[x, 0, z]}>
-      {Array.from({ length: speaker.boxes }, (_, i) => {
-        // each box looks a little further down than the one above it
-        const tilt = i * 0.035;
-        return (
-          <group key={i} position={[0, top - (i + 0.5) * h, i * i * 0.004]} rotation={[tilt, 0, 0]}>
-            <mesh>
-              <boxGeometry args={[width, h - 0.03, depth]} />
-              <meshStandardMaterial color="#1a1e25" />
-            </mesh>
-            <mesh position={[0, 0, depth / 2 + 0.002]}>
-              <planeGeometry args={[width - 0.06, h - 0.1]} />
-              <meshStandardMaterial color="#2f9e68" />
-            </mesh>
-          </group>
-        );
-      })}
+      {boxes.map((b, i) => (
+        <group key={i} position={[0, b.y, b.z]} rotation={[b.tilt, 0, 0]}>
+          <mesh>
+            <boxGeometry args={[width, h - 0.03, depth]} />
+            <meshStandardMaterial color="#1a1e25" />
+          </mesh>
+          <mesh position={[0, 0, depth / 2 + 0.002]}>
+            <planeGeometry args={[width - 0.06, h - 0.1]} />
+            <meshStandardMaterial color="#2f9e68" />
+          </mesh>
+        </group>
+      ))}
       <mesh position={[0, top + 0.05, 0]}>
         <boxGeometry args={[width * 0.8, 0.08, depth * 0.8]} />
         <meshStandardMaterial color="#9aa3af" />
@@ -1095,15 +1260,8 @@ function Sound({ plan, a }: { plan: EventPlan; a: Analysis }) {
         </group>
       ))}
       {monitors.map((m, i) => (
-        <group key={i} position={[m[0], m[1] + 0.14, m[2]]} rotation={[0.55, 0, 0]}>
-          <mesh>
-            <boxGeometry args={[0.56, 0.2, 0.4]} />
-            <meshStandardMaterial color="#1a1e25" />
-          </mesh>
-          <mesh position={[0, 0.101, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <planeGeometry args={[0.5, 0.34]} />
-            <meshStandardMaterial color="#2f9e68" />
-          </mesh>
+        <group key={i} position={m}>
+          <Wedge />
         </group>
       ))}
     </>
@@ -1452,15 +1610,13 @@ export default function EventScene({
   analysis,
   view,
   onReady,
-  onDeskMove,
-  onThrow,
+  onMove,
 }: {
   plan: EventPlan;
   analysis: Analysis;
   view: EventViewState;
   onReady: (capture: EventCapture) => void;
-  onDeskMove: (x: number, z: number) => void;
-  onThrow: (metres: number) => void; // a ceiling-hung projector was moved: its distance from the screen
+  onMove: Moved; // something was dragged: its name and where the pointer took it
 }) {
   const { stage, screens, projectors, lectern, cameras } = analysis;
   const clip = useMemo(
@@ -1498,7 +1654,11 @@ export default function EventScene({
         <Hall plan={plan} />
         <Stage a={analysis} />
         {plan.drape && <Drape plan={plan} a={analysis} />}
-        {lectern && <Lectern x={lectern.x} z={lectern.z} y={stage.height} mic={plan.sound !== 'none'} />}
+        {lectern && (
+          <group position={[lectern.x, stage.height, lectern.z]}>
+            <Lectern mic={plan.sound !== 'none'} />
+          </group>
+        )}
         <Panel a={analysis} />
         {screens.map((s) => (
           <ScreenBody
@@ -1512,18 +1672,7 @@ export default function EventScene({
           const screen = screens.find((s) => s.id === p.screen);
           if (!screen) return null;
           const truss = analysis.trusses.find((t) => t.id === (p.spot === 'back' ? 'far' : 'front'));
-          const body = <ProjectorBody key={p.screen} projector={p} screen={screen} plan={plan} truss={truss} />;
-          if (p.spot !== 'ceiling') return body;
-          return (
-            <Slide
-              key={p.screen}
-              at={p.pos}
-              range={[screen.z + 1, plan.length / 2 - 0.4]}
-              onMove={(z) => onThrow(z - screen.z)}
-            >
-              {body}
-            </Slide>
-          );
+          return <ProjectorBody key={p.screen} projector={p} screen={screen} plan={plan} truss={truss} />;
         })}
         <Sound plan={plan} a={analysis} />
         {plan.coverage && <Coverage a={analysis} />}
@@ -1534,8 +1683,9 @@ export default function EventScene({
           </group>
         ))}
         <Lights plan={plan} a={analysis} />
-        <Audience plan={plan} a={analysis} />
-        <Desk a={analysis} bounds={bounds} onMove={onDeskMove} />
+        <Audience plan={plan} a={analysis} onMove={onMove} />
+        <Desk a={analysis} bounds={bounds} onMove={(x, z) => onMove('desk', x, z)} />
+        <Grips a={analysis} onMove={onMove} />
       </ClipContext.Provider>
       <Controls plan={plan} a={analysis} view={view} />
       <CaptureBridge plan={plan} a={analysis} onReady={onReady} />

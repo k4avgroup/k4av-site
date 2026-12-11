@@ -13,7 +13,7 @@ import {
 } from '../lib/event-planner/model.ts';
 import { buildEventCover, buildEventSheets } from '../lib/event-planner/sheet.ts';
 import { clientList } from '../lib/event-planner/summary.ts';
-import { anyPlan, series } from './event-plans.ts';
+import { anyPlan, dragSome, series } from './event-plans.ts';
 
 const base = normalizePlan(defaultPlan);
 const ready = scenarios.map((s) => ({ label: s.id, plan: applyScenario(base, s.id) }));
@@ -36,10 +36,12 @@ const changes: Record<string, unknown>[] = [
   { sound: 'array', trussHold: 'flown', frontOn: 'truss', back: 4, backOn: 'truss', movers: 6, mount: 'top' },
   { screen: 'projection', sides: 'led', projector: 'rear', cameras: 3 },
   { screen: 'projection', sides: 'projection', projector: 'back', far: 4, tech: true, techSpot: 'middle' },
-  { screen: 'projection', sides: 'projection', projector: 'cart', cameras: 3 },
-  { screen: 'projection', sides: 'projection', projector: 'floor' },
+  { screen: 'projection', sides: 'projection', projector: 'truss', sideProjector: 'cart', cameras: 3 },
+  { screen: 'projection', sides: 'projection', projector: 'floor', sideProjector: 'floor' },
+  { screen: 'projection', sides: 'projection', projector: 'floor', sideProjector: 'ceiling', uplights: 6 },
   { screen: 'projection', projector: 'ceiling', frontOn: 'ceiling', back: 6, backOn: 'ceiling' },
-  { screen: 'projection', sides: 'projection', projector: 'truss', front: 0 },
+  { screen: 'projection', sides: 'projection', projector: 'ceiling', sideProjector: 'ceiling', front: 6 },
+  { screen: 'projection', sides: 'projection', projector: 'truss', sideProjector: 'back', front: 0, far: 3 },
   { front: 10, frontOn: 'walls', far: 6, farOn: 'wall', cameras: 3, sound: 'array', delays: true, guests: null },
   { seating: 'classroom', techSpot: 'corner', panel: 'chairs', lectern: 'right' },
   { seating: 'cabaret', roundTable: 'r72', stage: false },
@@ -54,6 +56,10 @@ const r = series(20261211);
 const events = [
   ...ready.flatMap(({ label, plan }) =>
     changes.map((c, i) => ({ label: `${label} ${i}`, plan: normalizePlan({ ...plan, ...c }) })),
+  ),
+  // with a good part of what is in them dragged somewhere else
+  ...ready.flatMap(({ label, plan }) =>
+    Array.from({ length: 6 }, (_, i) => ({ label: `${label} dragged ${i}`, plan: dragSome(plan, r, 10 + 8 * i) })),
   ),
   // and halls and choices nobody would think to try
   ...Array.from({ length: 150 }, (_, i) => ({ label: `random ${i}`, plan: anyPlan(r) })),

@@ -7,12 +7,16 @@ import { site } from '@/data/site';
 import {
   analyze,
   applyScenario,
+  change as changePlan,
   decodePlan,
   defaultPlan,
   encodePlan,
   formatLength,
   fromUnit,
+  movedCount,
+  moveTo,
   normalizePlan,
+  putBack,
   rules,
   scenarios,
   screenWidths,
@@ -125,12 +129,22 @@ function Width({
   );
 }
 
-// What each way of setting up the projectors means for the room.
-const projectorHint: Record<EventPlan['projector'], string> = {
-  cart: 'Low carts in front of the screen. Seated guests look over them.',
-  floor: 'On the floor right under the screen, with an ultra-short-throw lens. Nothing stands in the room.',
-  rear: 'Behind the screen, so nobody walks through the picture. It needs depth behind the stage.',
-  ceiling: 'Hung from the ceiling, where the venue allows it. Set the distance here, or drag it in the 3D view.',
+// What each way of setting up the projectors means for the room. The screen behind the stage has people standing in
+// front of it, so a projector low in front of it would be hidden by them: it hangs above, stands far back, sits behind
+// the screen or, on a short throw, stands on the stage beside it. The screens at the sides have nobody in front of them.
+const centreHint: Record<EventPlan['projector'], string> = {
+  floor:
+    'A short-throw projector on the stage, close to the screen, throwing up. Whoever stands in front of it casts a shadow.',
+  rear: 'Behind the screen, so nobody stands in the picture. It needs depth behind the stage.',
+  ceiling: 'Hung from the ceiling, where the venue allows it. Drag it over the hall in the 3D or Top view.',
+  truss: 'Hung under the truss in front of the stage, above the people on it.',
+  back: 'On a truss against the back wall, high above and behind the guests.',
+};
+const sideHint: Record<EventPlan['sideProjector'], string> = {
+  cart: 'Low carts in front of the screens. Seated guests look over them.',
+  floor: 'On the floor right under each screen, with an ultra-short-throw lens. Nothing stands in the room.',
+  rear: 'Behind the screens, so nobody walks through the picture.',
+  ceiling: 'Hung from the ceiling, where the venue allows it. Drag them over the hall in the 3D or Top view.',
   truss: 'Hung under the truss in front of the stage.',
   back: 'On a truss against the back wall, above and behind the guests.',
 };
@@ -172,10 +186,26 @@ export default function EventPlanner() {
     return () => clearTimeout(t);
   }, [plan]);
 
-  const change = useCallback((changes: Partial<EventPlan>) => setPlan((p) => normalizePlan({ ...p, ...changes })), []);
+  const change = useCallback((changes: Partial<EventPlan>) => setPlan((p) => changePlan(p, changes)), []);
   const analysis = useMemo(() => analyze(plan), [plan]);
-  const moveDesk = useCallback((x: number, z: number) => change({ techX: x, techZ: z }), [change]);
-  const moveProjector = useCallback((m: number) => change({ projectorThrow: m }), [change]);
+  // anything dragged in the 3D view: the plan keeps where it was put, within what it may reach
+  // a drag sends many moves a second: they are applied once a frame, the latest one
+  const waiting = useRef<{ name: string; x: number; z: number } | null>(null);
+  const frame = useRef(0);
+  const moveItem = useCallback((name: string, x: number, z: number) => {
+    const before = waiting.current;
+    waiting.current = { name, x, z };
+    if (before && before.name !== name) setPlan((p) => moveTo(p, before.name, before.x, before.z));
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      const last = waiting.current;
+      waiting.current = null;
+      if (last) setPlan((p) => moveTo(p, last.name, last.x, last.z));
+    });
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  const dragged = movedCount(plan);
   const onReady = useCallback((fn: EventCapture) => {
     capture.current = fn;
   }, []);
@@ -249,6 +279,7 @@ export default function EventPlanner() {
   );
   const centre = screens.find((s) => s.id === 'centre');
   const side = screens.find((s) => s.id !== 'centre');
+  const hung = projectors.find((p) => p.spot === 'ceiling');
   const trussHeights = Array.from({ length: 40 }, (_, i) => fromUnit(u === 'ft' ? 10 + i * 2 : 3 + i * 0.5, u)).filter(
     (h) => h <= plan.height - 0.3,
   );
@@ -517,31 +548,48 @@ export default function EventPlanner() {
                   onChange={(v) => change({ sideWidth: v })}
                 />
               )}
-              {(plan.screen === 'projection' || plan.sides === 'projection') && (
+              {plan.screen === 'projection' && (
                 <>
                   <Seg
-                    label="Projectors"
+                    label="Projector for the screen behind the stage"
                     value={plan.projector}
                     options={[
-                      { value: 'cart', label: 'Low cart in front' },
-                      { value: 'floor', label: 'On the floor' },
-                      { value: 'rear', label: 'Behind the screen' },
-                      { value: 'ceiling', label: 'From the ceiling' },
                       { value: 'truss', label: 'Front truss' },
+                      { value: 'ceiling', label: 'From the ceiling' },
                       { value: 'back', label: 'Truss at the back' },
+                      { value: 'rear', label: 'Behind the screen' },
+                      { value: 'floor', label: 'Short throw on the stage' },
                     ]}
                     onChange={(v) => change({ projector: v })}
                   />
-                  <p className="planner-hint">{projectorHint[plan.projector]}</p>
-                  {plan.projector === 'ceiling' && projectors.length > 0 && (
-                    <Length
-                      label="Projector to screen"
-                      metres={projectors[0].throw}
-                      unit={u}
-                      onChange={(m) => change({ projectorThrow: m })}
-                    />
-                  )}
+                  <p className="planner-hint">{centreHint[plan.projector]}</p>
                 </>
+              )}
+              {plan.sides === 'projection' && (
+                <>
+                  <Seg
+                    label="Projectors for the side screens"
+                    value={plan.sideProjector}
+                    options={[
+                      { value: 'cart', label: 'Low carts in front' },
+                      { value: 'ceiling', label: 'From the ceiling' },
+                      { value: 'truss', label: 'Front truss' },
+                      { value: 'back', label: 'Truss at the back' },
+                      { value: 'rear', label: 'Behind the screens' },
+                      { value: 'floor', label: 'On the floor' },
+                    ]}
+                    onChange={(v) => change({ sideProjector: v })}
+                  />
+                  <p className="planner-hint">{sideHint[plan.sideProjector]}</p>
+                </>
+              )}
+              {hung && (
+                <Length
+                  label="Ceiling projector to its screen"
+                  metres={hung.throw}
+                  unit={u}
+                  onChange={(m) => change({ projectorThrow: m })}
+                />
               )}
               <Count label="Cameras" value={plan.cameras} min={0} max={3} onChange={(n) => change({ cameras: n })} />
               <p className="planner-hint">
@@ -619,13 +667,23 @@ export default function EventPlanner() {
           {step === 5 && (
             <>
               <h2>Light</h2>
-              <Count
-                label="Lights in front of the stage"
-                value={plan.front}
-                min={0}
-                max={24}
-                onChange={(n) => change({ front: n })}
-              />
+              {plan.frontOn === 'walls' ? (
+                <Count
+                  label="Lights on each side wall, in front of the stage"
+                  value={plan.front / 2}
+                  min={0}
+                  max={12}
+                  onChange={(n) => change({ front: 2 * n })}
+                />
+              ) : (
+                <Count
+                  label="Lights in front of the stage"
+                  value={plan.front}
+                  min={0}
+                  max={24}
+                  onChange={(n) => change({ front: n })}
+                />
+              )}
               {plan.front > 0 && (
                 <Seg
                   label="Front lights on"
@@ -646,7 +704,7 @@ export default function EventPlanner() {
                 onChange={(n) => change({ far: n })}
               />
               {plan.far > 0 &&
-                (plan.projector === 'back' && projectors.length > 0 ? (
+                (projectors.some((p) => p.spot === 'back') ? (
                   <p className="planner-hint">They hang on the truss at the back, with the projectors.</p>
                 ) : (
                   <Seg
@@ -685,12 +743,13 @@ export default function EventPlanner() {
                 onChange={(n) => change({ movers: n })}
               />
               <Count
-                label="Uplights around the room"
-                value={plan.uplights}
+                label="Uplights on each side"
+                value={plan.uplights / 2}
                 min={0}
-                max={40}
-                onChange={(n) => change({ uplights: n })}
+                max={20}
+                onChange={(n) => change({ uplights: 2 * n })}
               />
+              <p className="planner-hint">The same number on the left and on the right, in the same places.</p>
               <Check label="Show the light beams" checked={plan.beams} onChange={(v) => change({ beams: v })} />
               {trusses.length > 0 && (
                 <More label="Truss and rigging">
@@ -831,6 +890,18 @@ export default function EventPlanner() {
             </>
           )}
 
+          {(dragged > 0 || (step > 0 && step < steps.length - 1)) && (
+            <p className="planner-hint">
+              {step > 0 &&
+                step < steps.length - 1 &&
+                'Everything can be moved: take hold of the lectern, chairs, tables, loudspeakers, lights or projectors in the 3D or Top view and drag it. '}
+              {dragged > 0 && (
+                <button type="button" className="planner-link" onClick={() => setPlan((p) => putBack(p))}>
+                  Put {dragged === 1 ? 'the moved item' : `the ${dragged} moved items`} back
+                </button>
+              )}
+            </p>
+          )}
           {notes.length > 0 && (
             <ul className="planner-warnings" aria-label="Good to know">
               {notes.map((n) => (
@@ -869,14 +940,7 @@ export default function EventPlanner() {
       </div>
 
       <div className="planner-stage" data-sheet={drawings ? 'plans' : undefined}>
-        <EventScene
-          plan={plan}
-          analysis={analysis}
-          view={view}
-          onReady={onReady}
-          onDeskMove={moveDesk}
-          onThrow={moveProjector}
-        />
+        <EventScene plan={plan} analysis={analysis} view={view} onReady={onReady} onMove={moveItem} />
         <div className="planner-views" role="group" aria-label="Camera view">
           {views.map((v) => (
             <button key={v.name} type="button" onClick={() => show(v.name)}>

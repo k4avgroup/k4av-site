@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import {
   analyze,
   applyScenario,
+  arrayBoxes,
+  change,
   decodePlan,
   defaultPlan,
   drapeZ,
   encodePlan,
+  movedCount,
+  moveTo,
   normalizePlan,
+  putBack,
   rules,
   scenarios,
   type Analysis,
@@ -17,7 +22,7 @@ import { clientList, clientText, estimateSections } from '../lib/event-planner/s
 import { composeInquiryEmail, planEstimate } from '../lib/inquiry-email.ts';
 import { decodePlan as decodeRoom, defaultPlan as roomPlan, encodePlan as encodeRoom } from '../lib/planner/model.ts';
 import { inquirySchema } from '../lib/validation.ts';
-import { anyPlan, series } from './event-plans.ts';
+import { anyPlan, movable, series } from './event-plans.ts';
 
 const base = normalizePlan(defaultPlan);
 const brands = /shure|q-sys|logitech|crestron|biamp|extron|yamaha|allen|l-acoustics|d&b|meyer|jbl|martin|robe|chauvet/i;
@@ -45,7 +50,7 @@ function checks(plan: EventPlan, a: Analysis, where: string) {
     assert.ok(inside(plan, c.x, 0.5, c.z), `${where}: chair inside the hall`);
     assert.ok(c.z > stage.frontZ, `${where}: chair in front of the stage`);
   }
-  if (plan.seating === 'rows')
+  if (plan.seating === 'rows' && !Object.keys(plan.moves).some((n) => /^[ct][-0-9]/.test(n)))
     for (let i = 1; i < seating.chairs.length; i++) {
       const [p, q] = [seating.chairs[i - 1], seating.chairs[i]];
       assert.ok(Math.hypot(p.x - q.x, p.z - q.z) > rules.seat.size - 0.01, `${where}: chairs apart`);
@@ -74,11 +79,22 @@ function checks(plan: EventPlan, a: Analysis, where: string) {
   assert.equal(byRole('mover'), plan.movers, `${where}: moving heads`);
   assert.equal(byRole('uplight'), plan.uplights, `${where}: uplights`);
   for (const f of fixtures) assert.ok(inside(plan, ...f.pos, 0.5), `${where}: light inside the hall`);
+  // whatever stands on the left of the hall at the sides stands on the right too, in the same place
+  for (const kind of ['uplight', 'front-wall'] as const) {
+    const side = fixtures.filter((f) =>
+      kind === 'uplight' ? f.role === 'uplight' : f.role === 'front' && f.on === 'wall',
+    );
+    const key = (x: number, z: number) => `${Math.round(x * 100)},${Math.round(z * 100)}`;
+    const left = side.filter((f) => f.pos[0] < 0).map((f) => key(-f.pos[0], f.pos[2]));
+    const right = side.filter((f) => f.pos[0] > 0).map((f) => key(f.pos[0], f.pos[2]));
+    assert.equal(side.length % 2, 0, `${where}: ${kind}s in pairs`);
+    assert.deepEqual(left.sort(), right.sort(), `${where}: ${kind}s match left and right`);
+  }
   // lights never stand among the guests: they are on truss, ceiling or walls, or sit low by the stage and the drape
   for (const f of fixtures) {
     const [x, y, z] = f.pos;
     if (f.on === 'floor') {
-      const upstage = f.role === 'mover' && z <= stage.backZ + 0.35;
+      const upstage = f.role === 'mover' && z <= stage.frontZ;
       assert.ok(f.role === 'uplight' || upstage, `${where}: a ${f.role} light stands on the floor`);
     }
     if (f.on === 'wall')
@@ -125,7 +141,7 @@ test('a plan survives its link, and the link of a room plan is not read as an ev
   for (let i = 0; i < 300; i++) {
     const plan = anyPlan(r);
     const code = encodePlan(plan);
-    assert.ok(code.length <= 2000 && /^[A-Za-z0-9_-]+$/.test(code), 'fits the request form');
+    assert.ok(code.length <= 8000 && /^[A-Za-z0-9_-]+$/.test(code), 'fits the request form');
     assert.deepEqual(decodePlan(code), plan);
   }
   assert.equal(decodePlan(encodeRoom(roomPlan)), null);
@@ -202,7 +218,7 @@ test('a screen that a low ceiling pushes down behind a panel is pointed out', ()
 
 test('projectors at the back stay on a truss against the back wall wherever the desk goes', () => {
   for (const techSpot of ['back', 'middle', 'corner'] as const) {
-    const plan = normalizePlan({ ...base, projector: 'back', techSpot, far: 2 });
+    const plan = normalizePlan({ ...base, projector: 'back', sideProjector: 'back', techSpot, far: 2 });
     const a = analyze(plan);
     const rear = a.trusses.find((t) => t.id === 'far');
     assert.ok(rear && Math.abs(rear.z - (plan.length / 2 - 0.5)) < 0.02, techSpot);
@@ -259,9 +275,23 @@ test('uplights light the drape from in front of it and stay off the screen', () 
 });
 
 test('links made before the new mounts still open', () => {
-  const old = normalizePlan({ ...base, projector: 'near', frontOn: 'stands', farOn: 'stands', backOn: 'stands' });
-  assert.deepEqual([old.projector, old.frontOn, old.farOn, old.backOn], ['cart', 'truss', 'truss', 'truss']);
-  assert.equal(normalizePlan({ ...base, projector: 'far' }).projector, 'back');
+  const old = normalizePlan({
+    ...base,
+    projector: 'near',
+    sideProjector: undefined,
+    frontOn: 'stands',
+    farOn: 'stands',
+    backOn: 'stands',
+  });
+  // one place for all the screens became one for the screen behind the stage and one for the screens at the sides: a
+  // low cart never stood in front of the screen behind the stage, so there it hangs from the front truss
+  assert.deepEqual(
+    [old.projector, old.sideProjector, old.frontOn, old.farOn, old.backOn],
+    ['truss', 'cart', 'truss', 'truss', 'truss'],
+  );
+  const far = normalizePlan({ ...base, projector: 'far', sideProjector: undefined });
+  assert.deepEqual([far.projector, far.sideProjector], ['back', 'back']);
+  assert.equal(normalizePlan({ ...base, projector: 'cart', sideProjector: undefined }).sideProjector, 'cart');
   const hung = normalizePlan({ ...base, projector: 'ceiling', projectorThrow: 7.5 });
   assert.equal(decodePlan(encodePlan(hung))?.projectorThrow, 7.5);
   assert.equal(analyze(hung).projectors[0].throw, 7.5);
@@ -347,4 +377,257 @@ test('a request from the event planner reaches us with the full list and the det
   assert.ok(JSON.stringify(room).includes('https://k4av.com/integration/planner?staff=1'));
   assert.ok(!JSON.stringify(room).includes('/events/planner'));
   assert.ok(decodeRoom(encodeRoom(roomPlan)));
+});
+
+const stand = (plan: EventPlan, name: string) => {
+  const a = analyze(plan);
+  const at = (p: [number, number, number]) => [p[0], p[2]] as [number, number];
+  if (name === 'lectern') return a.lectern ? ([a.lectern.x, a.lectern.z] as [number, number]) : null;
+  const found =
+    a.speakers.find((s) => s.id === name)?.pos ??
+    a.fixtures.find((f) => f.move === name)?.pos ??
+    a.cameras.find((c) => c.id === name)?.pos ??
+    a.projectors.find((p) => `pj${p.screen}` === name)?.pos ??
+    (/^sub[0-9]/.test(name) ? a.subs[Number(name.slice(3))] : undefined) ??
+    (/^mon[0-9]/.test(name) ? a.monitors[Number(name.slice(3))] : undefined);
+  if (found) return at(found);
+  const chair = a.seating.chairs.find((c) => c.id === name);
+  if (chair) return [chair.x, chair.z] as [number, number];
+  const table = a.seating.tables.find((t) => t.id === name);
+  return table ? ([table.x, table.z] as [number, number]) : null;
+};
+
+test('everything in the hall can be dragged, and goes where it is put when it may', () => {
+  const plan = normalizePlan({
+    ...applyScenario(base, 'conference'),
+    guests: 120,
+    sideProjector: 'ceiling',
+    movers: 3,
+    uplights: 6,
+    cameras: 3,
+    monitors: 2,
+  });
+  const a = analyze(plan);
+  const sw = a.stage.width;
+  const goes = (name: string, x: number, z: number, wantX = x, wantZ = z) => {
+    const there = stand(moveTo(plan, name, x, z), name);
+    assert.ok(there, name);
+    assert.ok(
+      Math.abs(there[0] - wantX) < 0.02 && Math.abs(there[1] - wantZ) < 0.02,
+      `${name}: ${there} not ${wantX},${wantZ}`,
+    );
+  };
+  // the lectern and the monitors stay on the stage
+  goes('lectern', 1, a.stage.frontZ - 1.2);
+  goes('mon0', -1, a.stage.frontZ - 0.6);
+  // a loudspeaker beside the stage moves along it; dragged into the hall it stops at the stage edge
+  const sp = a.speakers.find((s) => s.kind === 'stand' || s.kind === 'array');
+  assert.ok(sp);
+  goes(sp.id, sp.pos[0], sp.pos[2] - 0.4);
+  assert.ok((stand(moveTo(plan, sp.id, sp.pos[0], a.stage.frontZ + 9), sp.id) as number[])[1] <= a.stage.frontZ + 1.2);
+  assert.ok(sw > 0);
+  // chairs go anywhere behind the stage, and a table takes its chairs along
+  const chair = a.seating.chairs[40];
+  goes(chair.id as string, chair.x + 1, chair.z + 1);
+  // hanging from the ceiling, a projector moves over the hall in both ways
+  const hung = a.projectors.find((p) => p.spot === 'ceiling');
+  assert.ok(hung);
+  goes(`pj${hung.screen}`, 2, plan.length / 2 - 3);
+  // a light on a truss slides along it and stays in its line
+  const lamp = a.fixtures.find((f) => f.on === 'truss');
+  assert.ok(lamp);
+  const slid = analyze(moveTo(plan, lamp.move, 1.5, 3)).fixtures.find((f) => f.id === lamp.id);
+  assert.ok(slid && Math.abs(slid.pos[0] - 1.5) < 0.02 && slid.pos[2] === lamp.pos[2] && slid.pos[1] === lamp.pos[1]);
+  // the desk keeps its own place in the plan
+  assert.equal(moveTo(plan, 'desk', 3, 9).techX, 3);
+  // and all of it goes back
+  const moved = moveTo(
+    moveTo(moveTo(plan, 'lectern', 1, a.stage.frontZ - 1.2), chair.id as string, 0, 8),
+    'desk',
+    3,
+    9,
+  );
+  assert.equal(movedCount(moved), 3);
+  assert.deepEqual(putBack(moved), { ...plan, moves: {}, techX: null, techZ: null });
+  assert.equal(movedCount(putBack(moved)), 0);
+});
+
+test('a table carries its chairs, and a chair dragged on its own leaves the table', () => {
+  const plan = applyScenario(base, 'gala');
+  const a = analyze(plan);
+  const table = a.seating.tables[5];
+  const mine = a.seating.chairs.filter((c) => c.of === 5);
+  assert.ok(mine.length >= 6);
+  const b = analyze(moveTo(plan, table.id, table.x + 1.5, table.z + 1));
+  const [t2] = b.seating.tables.filter((t) => t.id === table.id);
+  assert.ok(Math.abs(t2.x - table.x - 1.5) < 0.02 && Math.abs(t2.z - table.z - 1) < 0.02);
+  for (const c of mine) {
+    const after = b.seating.chairs.find((x) => x.id === c.id) as (typeof mine)[number];
+    assert.ok(
+      Math.abs(after.x - c.x - 1.5) < 0.02 && Math.abs(after.z - c.z - 1) < 0.02,
+      'the chair went with its table',
+    );
+  }
+  const one = analyze(
+    moveTo(moveTo(plan, table.id, table.x + 1.5, table.z + 1), mine[0].id as string, mine[0].x, mine[0].z + 2),
+  );
+  const c0 = one.seating.chairs.find((x) => x.id === mine[0].id);
+  assert.ok(
+    c0 && Math.abs(c0.x - mine[0].x) < 0.02 && Math.abs(c0.z - mine[0].z - 2) < 0.02,
+    'a chair dragged itself stays where put',
+  );
+});
+
+test('what was dragged stays through other changes, and is forgotten when it no longer means the same thing', () => {
+  const plan = normalizePlan({ ...applyScenario(base, 'conference'), guests: 80 });
+  const a = analyze(plan);
+  const chair = a.seating.chairs[30];
+  const lamp = a.fixtures.find((f) => f.role === 'front' && f.on === 'truss');
+  assert.ok(lamp, 'the conference has front lights on a truss');
+  const names = (q: EventPlan) => Object.keys(q.moves);
+  let p = moveTo(moveTo(plan, chair.id as string, chair.x + 1, chair.z), lamp.move, 2, lamp.pos[2]);
+  assert.ok(names(p).includes(chair.id as string) && names(p).includes(lamp.move));
+  // a chair is named by where the plan seats it, so more guests leave it where it was dragged to
+  p = change(p, { guests: 160 });
+  assert.ok(names(p).includes(chair.id as string));
+  const there = analyze(p).seating.chairs.find((c) => c.id === chair.id);
+  assert.ok(there && Math.abs(there.x - chair.x - 1) < 0.02);
+  // a different kind of seating is another chair altogether
+  assert.ok(!names(change(p, { seating: 'rounds' })).includes(chair.id as string));
+  // the same for a light when the row it hangs in changes
+  assert.ok(!names(change(p, { front: p.front + 1 })).includes(lamp.move));
+  assert.ok(!names(change(p, { frontOn: 'ceiling' })).includes(lamp.move));
+  // other changes leave everything alone
+  assert.deepEqual(change(p, { movers: p.movers + 1 }).moves, p.moves);
+  assert.deepEqual(change(p, { stageDepth: p.stageDepth + 0.5 }).moves, p.moves);
+});
+
+test('a plan with a hundred and sixty things dragged still fits the request form', () => {
+  const moves: Record<string, [number, number]> = {};
+  for (let i = 0; i < 200; i++) moves[`c${-5000 - i},${-9000 + i}`] = [-69.99 + i / 1000, -89.99 + i / 1000];
+  const plan = normalizePlan({ ...base, moves });
+  assert.equal(Object.keys(plan.moves).length, rules.maxMoves);
+  const code = encodePlan(plan);
+  assert.ok(code.length <= 8000, `${code.length} characters`);
+  assert.deepEqual(decodePlan(code), plan);
+  const request = (division: 'events' | 'integration') =>
+    inquirySchema.safeParse({
+      kind: 'quote',
+      division,
+      name: 'Test Person',
+      email: 'test@example.com',
+      message: 'Hello, a small event.',
+      service: 'Live Event',
+      plan: code,
+      startedAt: Date.now() - 5000,
+    }).success;
+  assert.ok(code.length > 2000, 'a long code, longer than a room plan ever is');
+  assert.equal(request('events'), true);
+  assert.equal(request('integration'), false, 'the room planner keeps its short limit');
+  // names that could do harm are not kept
+  const rough = normalizePlan({
+    moves: JSON.parse(
+      '{"__proto__":[1,2],"a b":[1,2],"<x>":[1,2],"lectern":[null,2],"desk":"no","sp0":[1,2,3],"ok1":[1e9,-1e9]}',
+    ),
+  });
+  assert.deepEqual(Object.keys(rough.moves), ['ok1']);
+  assert.equal(Object.getPrototypeOf(rough.moves), Object.prototype);
+  assert.ok(
+    Math.abs(rough.moves.ok1[0]) <= rules.hall.width[1] && Math.abs(rough.moves.ok1[1]) <= rules.hall.length[1],
+  );
+});
+
+test('uplights always stand in matching pairs, the same on the left and on the right', () => {
+  for (const asked of [1, 2, 3, 5, 6, 7, 11, 40, 41]) {
+    const plan = normalizePlan({ ...base, uplights: asked, screen: 'led' });
+    assert.equal(plan.uplights % 2, 0);
+    assert.equal(plan.uplights, Math.min(40, asked + (asked % 2)));
+    const lights = analyze(plan).fixtures.filter((f) => f.role === 'uplight');
+    assert.equal(lights.filter((f) => f.pos[0] < 0).length, lights.filter((f) => f.pos[0] > 0).length);
+  }
+  const walls = normalizePlan({ ...base, frontOn: 'walls', front: 5 });
+  assert.equal(walls.front, 6);
+  const sides = analyze(walls).fixtures.filter((f) => f.on === 'wall' && f.role === 'front');
+  assert.equal(sides.filter((f) => f.pos[0] < 0).length, 3);
+  assert.equal(sides.filter((f) => f.pos[0] > 0).length, 3);
+  // dragging one drags its twin
+  const a = analyze(normalizePlan({ ...base, uplights: 8, screen: 'led' }));
+  const first = a.fixtures.filter((f) => f.role === 'uplight' && f.pos[0] < 0)[1];
+  const b = analyze(
+    moveTo(normalizePlan({ ...base, uplights: 8, screen: 'led' }), first.move, first.pos[0] - 0.6, 0),
+  ).fixtures;
+  const left = b.find((f) => f.id === first.id) as (typeof b)[number];
+  const twin = b.find((f) => f.move === first.move && f.id !== first.id) as (typeof b)[number];
+  assert.ok(
+    Math.abs(left.pos[0] - first.pos[0]) > 0.3 &&
+      Math.abs(left.pos[0] + twin.pos[0]) < 0.011 &&
+      left.pos[2] === twin.pos[2],
+  );
+});
+
+test('the screen behind the stage never has its projector on a low cart, the screens at the sides may', () => {
+  const r = series(808);
+  let carts = 0;
+  for (let i = 0; i < 1500; i++) {
+    const plan = anyPlan(r);
+    assert.notEqual(plan.projector, 'cart');
+    for (const p of analyze(plan).projectors) {
+      if (p.screen === 'centre') assert.notEqual(p.spot, 'cart', encodePlan(plan));
+      else carts += p.spot === 'cart' ? 1 : 0;
+    }
+  }
+  assert.ok(carts > 20, 'the side screens do get them');
+  // a short throw projector for the middle screen stands on the stage and throws up, no taller than a cart
+  const short = analyze(normalizePlan({ ...base, projector: 'floor', screen: 'projection', sides: 'none' }));
+  const [p] = short.projectors;
+  assert.ok(
+    p.spot === 'floor' && p.pos[2] < short.stage.frontZ && p.base === short.stage.height && p.pos[1] < p.base + 0.3,
+  );
+  // the two groups of screens have their own places
+  const mixed = analyze(
+    normalizePlan({ ...base, screen: 'projection', sides: 'projection', projector: 'back', sideProjector: 'cart' }),
+  );
+  assert.deepEqual(mixed.projectors.map((q) => `${q.screen} ${q.spot}`).sort(), [
+    'centre back',
+    'left cart',
+    'right cart',
+  ]);
+});
+
+test('a line array hangs like a J: its boxes look further down and tuck back toward the stage', () => {
+  const boxes = arrayBoxes(8, 6);
+  assert.equal(boxes.length, 8);
+  for (let i = 1; i < boxes.length; i++) {
+    assert.ok(boxes[i].tilt > boxes[i - 1].tilt, 'each looks further down than the one above');
+    assert.ok(boxes[i].y < boxes[i - 1].y, 'and hangs below it');
+    assert.ok(boxes[i].z < boxes[i - 1].z, 'and sits further back toward the stage, where z is smaller');
+  }
+  assert.equal(boxes[0].tilt, 0);
+  assert.ok(Math.abs(boxes[0].z) < 1e-9 && boxes[0].y < 6 && boxes[0].y > 5.5);
+  // the bottom of the array reaches into the audience: its front still leans out toward the guests
+  const { depth } = rules.array;
+  const last = boxes[boxes.length - 1];
+  const front = last.z + (depth / 2) * Math.cos(last.tilt);
+  assert.ok(
+    front < depth / 2 && front > depth / 2 - 0.5,
+    'the J is gentle: the front moves back a little, never forward',
+  );
+});
+
+test('anything dragged to the far corners of the world still ends up inside the hall, where it may be', () => {
+  for (const s of scenarios) {
+    const plan = applyScenario(base, s.id);
+    // every light, loudspeaker, camera, projector and the rest; of the chairs and tables, every fortieth
+    const names = movable(analyze(plan)).filter((n, i) => !/^[ct][-0-9]/.test(n) || i % 40 === 0);
+    for (const name of names)
+      for (const [x, z] of [
+        [-80, -90],
+        [80, 90],
+        [0, 90],
+        [-80, 0],
+      ]) {
+        const dragged = moveTo(plan, name, x, z);
+        checks(dragged, analyze(dragged), `${s.id}: ${name} dragged to ${x}, ${z}`);
+      }
+  }
 });

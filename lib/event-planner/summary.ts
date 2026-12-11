@@ -73,13 +73,20 @@ export function clientList(plan: EventPlan, a: Analysis): ListLine[] {
       sides[0].kind === 'led' ? 'LED screens at the sides' : 'Screens at the sides',
       `${sides.length} × ${wide(sides[0].width)}`,
     );
-  if (a.projectors.length) {
-    const spot = a.projectors[0].spot;
-    const carts = spot === 'cart' && a.projectors.length > 1;
-    add(
-      a.projectors.length === 1 ? 'Projector' : 'Projectors',
-      carts ? 'on low carts in front of the screens' : projectorPlace[spot],
-    );
+  // the screen behind the stage and the screens at the sides may have their projectors in different places
+  const middle = a.projectors.find((p) => p.screen === 'centre');
+  const beside = a.projectors.filter((p) => p.screen !== 'centre');
+  const placed = (list: Analysis['projectors']) => {
+    const spot = list[0].spot;
+    if (spot === 'cart' && list.length > 1) return 'on low carts in front of the screens';
+    if (spot === 'floor' && list[0].base > 0) return 'on the stage, close to the screen';
+    return projectorPlace[spot];
+  };
+  if (middle && beside.length && (middle.spot !== beside[0].spot || middle.base !== beside[0].base)) {
+    add('Projector, middle screen', placed([middle]));
+    add(beside.length === 1 ? 'Projector, side screen' : 'Projectors, side screens', placed(beside));
+  } else if (a.projectors.length) {
+    add(a.projectors.length === 1 ? 'Projector' : 'Projectors', placed(a.projectors));
   }
   if (a.cameras.length) add(a.cameras.length === 1 ? 'Camera' : 'Cameras', `${a.cameras.length}, live on the screens`);
 

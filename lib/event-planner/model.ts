@@ -18,6 +18,12 @@ export type Screen = 'none' | 'projection' | 'led';
 // behind the screen, hung from the ceiling, on the front truss, or on a truss against the back wall.
 export const projectorSpots = ['cart', 'floor', 'rear', 'ceiling', 'truss', 'back'] as const;
 export type ProjectorSpot = (typeof projectorSpots)[number];
+// The screen behind the stage has people standing in front of it, so a projector low in front of it would be hidden
+// by them: it hangs above, stands far back, sits behind the screen or, on a short throw, on the stage beside it.
+export const centreSpots = ['floor', 'rear', 'ceiling', 'truss', 'back'] as const;
+export type CentreSpot = (typeof centreSpots)[number];
+// Things the client dragged to another place: where each one stands (x across the hall, z along it), by its name.
+export type Moves = Record<string, [number, number]>;
 export type Sound = 'none' | 'stands' | 'array'; // loudspeakers on stands, or line arrays
 // Where lights are mounted. Only loudspeakers stand in the room on a stand, beside the stage: lights go on truss, hang
 // from the ceiling or are fixed to a wall, so that nothing stands in front of the audience.
@@ -55,7 +61,8 @@ export type EventPlan = {
   screenWidth: number | null; // null: recommended
   sides: Screen; // a screen on each side of the stage
   sideWidth: number | null;
-  projector: ProjectorSpot;
+  projector: CentreSpot; // the projector of the screen behind the stage
+  sideProjector: ProjectorSpot; // and of the screens at the sides
   cameras: number; // 0 to 3
   sound: Sound;
   subs: number;
@@ -70,13 +77,14 @@ export type EventPlan = {
   back: number; // lights behind the stage
   backOn: BackMount;
   movers: number; // moving heads
-  uplights: number;
+  uplights: number; // always an even number: as many on the left as on the right
   mount: Mount;
   trussHold: TrussHold;
   trussHeight: number | null; // null: automatic
   beams: boolean; // view: show the light beams
   coverage: boolean; // view: show where the sound reaches
   projectorThrow: number | null; // a ceiling-hung projector: how far from the screen; null: automatic
+  moves: Moves; // what was dragged
 };
 
 export const rules = {
@@ -114,6 +122,7 @@ export const rules = {
   delayFrom: 22, // an audience this deep gets delay loudspeakers
   truss: 0.29, // 12 in box truss
   maxGuests: 3000,
+  maxMoves: 160, // dragged things a plan keeps, so that its code stays short
 } as const;
 
 // Typical widths of a screen to choose from.
@@ -148,7 +157,8 @@ export const defaultPlan: EventPlan = {
   screenWidth: null,
   sides: 'none',
   sideWidth: null,
-  projector: 'cart',
+  projector: 'truss',
+  sideProjector: 'cart',
   cameras: 0,
   sound: 'stands',
   subs: 0,
@@ -170,6 +180,7 @@ export const defaultPlan: EventPlan = {
   beams: false,
   coverage: false,
   projectorThrow: null,
+  moves: {},
 };
 
 // ---------------------------------------------------------------- clamping and repairing
@@ -190,6 +201,25 @@ const nearest = (v: unknown, list: readonly number[], fallback: number) => {
 };
 const width = (v: unknown) =>
   typeof v === 'number' && Number.isFinite(v) ? round2(clamp(v, rules.screenWidth[0], rules.screenWidth[1])) : null;
+// the names of what can be dragged: a lectern, a chair by where it stands, a light by its place in its row
+const MOVE_NAME = /^[a-z]{1,8}[-0-9a-z:.,]{0,24}$/;
+function cleanMoves(v: unknown): Moves {
+  const out: Moves = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  let n = 0;
+  for (const [name, at] of Object.entries(v)) {
+    if (n >= rules.maxMoves) break;
+    if (!MOVE_NAME.test(name) || !Array.isArray(at) || at.length !== 2) continue;
+    const [x, z] = at;
+    if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(x) || !Number.isFinite(z)) continue;
+    out[name] = [
+      round2(clamp(x, -rules.hall.width[1], rules.hall.width[1])),
+      round2(clamp(z, -rules.hall.length[1], rules.hall.length[1])),
+    ];
+    n++;
+  }
+  return out;
+}
 
 // Clamps and repairs a plan, so anything that arrives from the address bar is safe to use.
 export function normalizePlan(input: Partial<Record<keyof EventPlan, unknown>> = {}): EventPlan {
@@ -208,6 +238,13 @@ export function normalizePlan(input: Partial<Record<keyof EventPlan, unknown>> =
   // the panel sits in the middle of the stage, so a lectern stands to one side of it
   const lectern: Lectern = panel !== 'none' && wanted === 'center' ? 'left' : wanted;
   const guests = input.guests === null ? null : whole(input.guests, 1, rules.maxGuests, d.guests ?? rules.maxGuests);
+  const frontOn = oneOf(input.frontOn, frontMounts, d.frontOn);
+  // lights on the side walls come in pairs, one on each wall, and so do the uplights: as many on the left as on the right
+  const front = whole(input.front, 0, 24, d.front);
+  const pairs = (n: number) => (n % 2 ? n + 1 : n);
+  // older links name one projector spot for every screen
+  const older = (v: unknown) => (v === 'near' ? 'cart' : v === 'far' ? 'back' : v);
+  const centre = older(input.projector);
   return {
     unit: oneOf(input.unit, ['m', 'ft'] as const, d.unit),
     length,
@@ -232,12 +269,10 @@ export function normalizePlan(input: Partial<Record<keyof EventPlan, unknown>> =
     screenWidth: width(input.screenWidth),
     sides: oneOf(input.sides, ['none', 'projection', 'led'] as const, d.sides),
     sideWidth: width(input.sideWidth),
-    // older links say 'near' (now a low cart) and 'far' (now the truss at the back)
-    projector: oneOf(
-      input.projector === 'near' ? 'cart' : input.projector === 'far' ? 'back' : input.projector,
-      projectorSpots,
-      d.projector,
-    ),
+    // older links say 'near' (now a low cart) and 'far' (now the truss at the back); a low cart in front of the screen
+    // behind the stage would be hidden by the people on it, so it hangs on the front truss instead
+    projector: oneOf(centre === 'cart' ? 'truss' : centre, centreSpots, d.projector),
+    sideProjector: oneOf(older(input.sideProjector ?? input.projector), projectorSpots, d.sideProjector),
     cameras: whole(input.cameras, 0, 3, d.cameras),
     sound: oneOf(input.sound, ['none', 'stands', 'array'] as const, d.sound),
     subs: nearest(input.subs, [0, 2, 4, 6, 8], d.subs),
@@ -245,14 +280,14 @@ export function normalizePlan(input: Partial<Record<keyof EventPlan, unknown>> =
     monitors: nearest(input.monitors, [0, 2, 4], d.monitors),
     wireless: nearest(input.wireless, [0, 2, 4, 6, 8], d.wireless),
     headsets: nearest(input.headsets, [0, 2, 4, 6], d.headsets),
-    front: whole(input.front, 0, 24, d.front),
-    frontOn: oneOf(input.frontOn, frontMounts, d.frontOn),
+    front: frontOn === 'walls' ? pairs(front) : front,
+    frontOn,
     far: whole(input.far, 0, 12, d.far),
     farOn: oneOf(input.farOn, farMounts, d.farOn),
     back: whole(input.back, 0, 24, d.back),
     backOn: oneOf(input.backOn, backMounts, d.backOn),
     movers: whole(input.movers, 0, 24, d.movers),
-    uplights: whole(input.uplights, 0, 40, d.uplights),
+    uplights: pairs(whole(input.uplights, 0, 40, d.uplights)),
     mount: oneOf(input.mount, ['hung', 'top'] as const, d.mount),
     trussHold: oneOf(input.trussHold, ['towers', 'flown'] as const, d.trussHold),
     trussHeight:
@@ -265,14 +300,77 @@ export function normalizePlan(input: Partial<Record<keyof EventPlan, unknown>> =
       typeof input.projectorThrow === 'number' && Number.isFinite(input.projectorThrow)
         ? round2(clamp(input.projectorThrow, 1, rules.hall.length[1]))
         : null,
+    moves: cleanMoves(input.moves),
   };
 }
+
+// What a change of the plan does to the things that were dragged: a moved light stays where it was put, but when the
+// number or the kind of what it belongs to changes, it no longer means the same one, so its place is forgotten.
+const forgets: Partial<Record<keyof EventPlan, RegExp>> = {
+  lectern: /^lectern$/,
+  panel: /^panel$/,
+  panelSeats: /^panel$/,
+  seating: /^[ct][-0-9]/,
+  roundTable: /^[ct][-0-9]/,
+  sound: /^(sp|sub|mon)[0-9]/,
+  subs: /^sub[0-9]/,
+  monitors: /^mon[0-9]/,
+  cameras: /^cam[0-9]/,
+  front: /^(front|fw)[0-9]/,
+  frontOn: /^(front|fw)[0-9]/,
+  far: /^far[0-9]/,
+  farOn: /^far[0-9]/,
+  back: /^back[0-9]/,
+  backOn: /^back[0-9]/,
+  movers: /^mover[0-9]/,
+  uplights: /^u[pw][0-9]/,
+  drape: /^u[pw][0-9]/,
+  screen: /^(pj|u[pw])/,
+  sides: /^pj(left|right)$/,
+  projector: /^pjcentre$/,
+  sideProjector: /^pj(left|right)$/,
+  projectorThrow: /^pj/,
+};
+
+// The plan with some choices changed. Whatever was dragged and no longer fits the new choice goes back to its place.
+export function change(plan: EventPlan, changes: Partial<EventPlan>): EventPlan {
+  const next = normalizePlan({ ...plan, ...changes });
+  const moves: Moves = { ...next.moves };
+  for (const key of Object.keys(changes) as (keyof EventPlan)[]) {
+    const old = forgets[key];
+    if (old && JSON.stringify(plan[key]) !== JSON.stringify(next[key]))
+      for (const name of Object.keys(moves)) if (old.test(name)) delete moves[name];
+  }
+  return { ...next, moves };
+}
+
+// Something dragged to a new place. The desk has its own two values in the plan.
+export function moveTo(plan: EventPlan, name: string, x: number, z: number): EventPlan {
+  if (name === 'desk') return normalizePlan({ ...plan, techX: x, techZ: z });
+  return normalizePlan({ ...plan, moves: { ...plan.moves, [name]: [x, z] } });
+}
+
+// Everything dragged goes back to where the plan puts it.
+export const putBack = (plan: EventPlan): EventPlan => ({ ...plan, moves: {}, techX: null, techZ: null });
+
+// How many things were dragged.
+export const movedCount = (plan: EventPlan) =>
+  Object.keys(plan.moves).length + (plan.techX !== null || plan.techZ !== null ? 1 : 0);
 
 // ---------------------------------------------------------------- the analysis
 
 export type Rect = { x0: number; x1: number; z0: number; z1: number };
-export type Chair = { x: number; z: number; rot: number };
-export type EventTable = { kind: 'round' | 'class' | 'cocktail'; x: number; z: number; w: number; d: number };
+// A chair is named by where the plan would put it, so that it keeps its place when other guests are added or removed.
+// `of` is the table it belongs to, and goes with it when the table is dragged.
+export type Chair = { x: number; z: number; rot: number; id?: string; of?: number };
+export type EventTable = {
+  id: string;
+  kind: 'round' | 'class' | 'cocktail';
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+};
 export type ScreenSpec = {
   id: 'centre' | 'left' | 'right';
   kind: 'projection' | 'led';
@@ -294,8 +392,8 @@ export type Projector = {
   base: number; // the floor under it: the stage's, or the hall's
 };
 export type Speaker =
-  | { kind: 'stand' | 'delay'; pos: Vec3 }
-  | { kind: 'array'; pos: Vec3; boxes: number; top: number; bottom: number; flown: boolean };
+  | { id: string; kind: 'stand' | 'delay'; pos: Vec3 }
+  | { id: string; kind: 'array'; pos: Vec3; boxes: number; top: number; bottom: number; flown: boolean };
 export type TrussLine = {
   id: 'front' | 'back' | 'far';
   x0: number;
@@ -306,8 +404,16 @@ export type TrussLine = {
   flown: boolean;
 };
 export type FixtureRole = 'front' | 'far' | 'back' | 'mover' | 'uplight';
-export type Fixture = { role: FixtureRole; pos: Vec3; target: Vec3; on: 'truss' | 'ceiling' | 'wall' | 'floor' };
-export type CameraSpot = { pos: Vec3; target: Vec3; where: 'back' | 'right' | 'left' }; // a tripod, or a wall
+// `move` is the name its place is kept under: its own, or one shared with the light that is its pair on the other side.
+export type Fixture = {
+  id: string;
+  move: string;
+  role: FixtureRole;
+  pos: Vec3;
+  target: Vec3;
+  on: 'truss' | 'ceiling' | 'wall' | 'floor';
+};
+export type CameraSpot = { id: string; pos: Vec3; target: Vec3; where: 'back' | 'right' | 'left' }; // a tripod, or a wall
 export type Desk = { x: number; z: number; width: number; depth: number; operators: number };
 export type Item = { group: ItemGroup; name: string; qty: number; note?: string };
 export type ItemGroup =
@@ -347,6 +453,10 @@ const rectAt = (x: number, z: number, w: number, d: number): Rect => ({
   z0: z - d / 2,
   z1: z + d / 2,
 });
+// where something was dragged to, or nothing
+type Move = readonly [number, number] | null;
+// the name of a chair or a table: where the plan would put it, in centimetres
+const spotId = (kind: 'c' | 't', x: number, z: number) => `${kind}${Math.round(x * 100)},${Math.round(z * 100)}`;
 const overlaps = (a: Rect, b: Rect) => a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0;
 // how far a circle reaches into a rectangle
 const hits = (x: number, z: number, r: number, b: Rect) =>
@@ -420,6 +530,18 @@ export function analyze(plan: EventPlan): Analysis {
   const videoOn = plan.screen !== 'none' || plan.sides !== 'none' || plan.cameras > 0;
   const lightsOn = plan.front + plan.far + plan.back + plan.movers + plan.uplights > 0;
   const soundOn = plan.sound !== 'none';
+  // Where something was dragged to, if it was; and a place kept inside what the thing may reach (when there is no such
+  // place, the thing stays where the plan puts it).
+  const moved = (name: string): Move =>
+    Object.prototype.hasOwnProperty.call(plan.moves, name) ? plan.moves[name] : null;
+  const within = (v: number, lo: number, hi: number) => (lo <= hi ? round2(clamp(v, lo, hi)) : null);
+  const putAt = (
+    m: Move,
+    x: number,
+    z: number,
+    xs: readonly [number, number],
+    zs: readonly [number, number],
+  ): [number, number] => (m ? [within(m[0], xs[0], xs[1]) ?? x, within(m[1], zs[0], zs[1]) ?? z] : [x, z]);
 
   // ---- the stage, and the free depth behind it
   let behind = plan.drape ? 0.5 : 0.35;
@@ -595,7 +717,7 @@ export function analyze(plan: EventPlan): Analysis {
         screens.push({
           id: side < 0 ? 'left' : 'right',
           kind: plan.sides,
-          x: round2(side * (inner + size.w / 2)),
+          x: side * round2(inner + size.w / 2),
           y: size.y,
           // set back, near the line of the middle screen, so a projector in front of it is not among the chairs
           z: round2(backZ + Math.min(0.6, sd * 0.2)),
@@ -612,10 +734,16 @@ export function analyze(plan: EventPlan): Analysis {
   }
 
   // ---- loudspeakers
-  const speakers: Speaker[] = [];
+  // where the plan puts them; they are set where they were dragged to after the guests are seated
+  const speakersBase: Speaker[] = [];
   if (plan.sound === 'stands') {
     const x = Math.min(sw / 2 + 0.55, halfW - 0.45);
-    for (const side of [-1, 1]) speakers.push({ kind: 'stand', pos: [round2(side * x), 2.2, round2(frontZ + 0.3)] });
+    for (const side of [-1, 1])
+      speakersBase.push({
+        id: `sp${speakersBase.length}`,
+        kind: 'stand',
+        pos: [side * round2(x), 2.2, round2(frontZ + 0.3)],
+      });
   }
   if (plan.sound === 'array') {
     const flown = H >= 4.5;
@@ -632,9 +760,10 @@ export function analyze(plan: EventPlan): Analysis {
     top = round2(top);
     const bottom = round2(top - boxes * rules.array.box);
     for (const side of [-1, 1])
-      speakers.push({
+      speakersBase.push({
+        id: `sp${speakersBase.length}`,
         kind: 'array',
-        pos: [round2(side * arrayX), round2((top + bottom) / 2), round2(frontZ + 0.2)],
+        pos: [side * round2(arrayX), round2((top + bottom) / 2), round2(frontZ + 0.2)],
         boxes,
         top,
         bottom,
@@ -644,7 +773,11 @@ export function analyze(plan: EventPlan): Analysis {
   if (soundOn && plan.delays && deep > rules.delayFrom) {
     const z = round2(frontZ + deep * 0.6);
     for (const side of [-1, 1])
-      speakers.push({ kind: 'delay', pos: [round2(side * (halfW - 0.25)), round2(Math.min(3.2, H - 0.4)), z] });
+      speakersBase.push({
+        id: `sp${speakersBase.length}`,
+        kind: 'delay',
+        pos: [side * round2(halfW - 0.25), round2(Math.min(3.2, H - 0.4)), z],
+      });
   }
 
   const subs: Vec3[] = [];
@@ -654,23 +787,52 @@ export function analyze(plan: EventPlan): Analysis {
     for (const side of [-1, 1])
       for (let i = 0; i < perSide; i++) {
         const x = side * (sw / 2 - rules.sub.w / 2 - 0.05 - (i % columns) * (rules.sub.w + 0.07));
-        subs.push([round2(x), round2(Math.floor(i / columns) * rules.sub.h), round2(frontZ + rules.sub.d / 2 + 0.08)]);
+        // dragged, a subwoofer stands on the floor by the stage edge, not on the stack
+        const m = moved(`sub${subs.length}`);
+        const [px, pz] = putAt(
+          m,
+          round2(x),
+          round2(frontZ + rules.sub.d / 2 + 0.08),
+          [-(halfW - 0.5), halfW - 0.5],
+          [frontZ + rules.sub.d / 2 + 0.05, frontZ + 1.6],
+        );
+        subs.push([px, m ? 0 : round2(Math.floor(i / columns) * rules.sub.h), pz]);
       }
   }
 
   // ---- what stands on the stage
-  const lectern =
+  let lectern =
     plan.lectern === 'none'
       ? null
       : {
           x: round2(plan.lectern === 'center' ? 0 : (plan.lectern === 'left' ? -1 : 1) * Math.max(0.5, sw / 2 - 0.8)),
           z: round2(frontZ - Math.min(0.85, sd / 2)),
         };
+  // dragged, it stays on the stage, with room behind it for whoever speaks
+  if (lectern) {
+    const [x, z] = putAt(
+      moved('lectern'),
+      lectern.x,
+      lectern.z,
+      [-(sw / 2 - 0.4), sw / 2 - 0.4],
+      [backZ + 0.6, frontZ - 0.3],
+    );
+    lectern = { x, z };
+  }
 
   const monitors: Vec3[] = [];
   if (soundOn && plan.monitors > 0) {
     const places = plan.monitors === 2 ? [-0.2, 0.2] : [-0.34, -0.13, 0.13, 0.34];
-    for (const k of places) monitors.push([round2(k * sw), sh, round2(frontZ - 0.32)]);
+    for (const k of places) {
+      const [x, z] = putAt(
+        moved(`mon${monitors.length}`),
+        round2(k * sw),
+        round2(frontZ - 0.32),
+        [-(sw / 2 - 0.35), sw / 2 - 0.35],
+        [backZ + 0.4, frontZ - 0.25],
+      );
+      monitors.push([x, sh, z]);
+    }
   }
 
   let panel: Analysis['panel'] = null;
@@ -681,8 +843,15 @@ export function analyze(plan: EventPlan): Analysis {
     if (n < plan.panelSeats) notes.push(`This stage has room for ${n} panel seats. A wider stage takes more.`);
     const shift = plan.lectern === 'left' ? 0.55 : plan.lectern === 'right' ? -0.55 : 0;
     const w = n * spacing + 0.1;
-    const cx = round2(clamp(shift, -Math.max(0, (sw - w) / 2), Math.max(0, (sw - w) / 2)));
-    const z = round2(frontZ - clamp(sd * 0.5, 0.8, 2.4));
+    const room = Math.max(0, (sw - w) / 2);
+    // dragged, the whole group goes: the table, its chairs and its microphones
+    const [cx, z] = putAt(
+      moved('panel'),
+      round2(clamp(shift, -room, room)),
+      round2(frontZ - clamp(sd * 0.5, 0.8, 2.4)),
+      [-room, room],
+      plan.panel === 'table' ? [backZ + 1, frontZ - 0.45] : [backZ + 0.55, frontZ - 0.45],
+    );
     const xs = Array.from({ length: n }, (_, i) => round2(cx + (i - (n - 1) / 2) * spacing));
     const table = plan.panel === 'table' ? { x: cx, z, w: round2(w), d: 0.6 } : null;
     panel = {
@@ -704,24 +873,24 @@ export function analyze(plan: EventPlan): Analysis {
     flown: hung,
   });
   const fabric = screens.filter((s) => s.kind === 'projection');
+  // each screen has a projector place of its own: one for the screen behind the stage, one for the screens at the sides
+  const spotOf = (s: ScreenSpec): ProjectorSpot => (s.id === 'centre' ? plan.projector : plan.sideProjector);
   // Projectors on a truss: the front one reaches to the side screens, the other stands against the back wall, where the
   // lights from the back of the hall hang with them.
-  const onFront = plan.projector === 'truss' && fabric.length > 0;
-  const onBack = plan.projector === 'back' && fabric.length > 0;
-  const farTruss = plan.far > 0 && (plan.farOn === 'truss' || onBack);
+  const onFront = fabric.filter((s) => spotOf(s) === 'truss');
+  const onBack = fabric.filter((s) => spotOf(s) === 'back');
+  const farTruss = plan.far > 0 && (plan.farOn === 'truss' || onBack.length > 0);
   // on the rear truss each projector hangs near the middle, or further out where the front truss would be in its light
-  const rearX = onBack
-    ? fabric.map((s) => {
-        const xs = [0.35, 0.5, 0.65, 0.8, 1].map((share) => round2(clamp(s.x * share, 0.7 - halfW, halfW - 0.7)));
-        return xs.find((x) => !(rig && shades(rig, [x, farY, farZ], s))) ?? xs[0];
-      })
-    : [];
+  const rearX = onBack.map((s) => {
+    const xs = [0.35, 0.5, 0.65, 0.8, 1].map((share) => round2(clamp(s.x * share, 0.7 - halfW, halfW - 0.7)));
+    return xs.find((x) => !(rig && shades(rig, [x, farY, farZ], s))) ?? xs[0];
+  });
   const farSpan = round2(clamp(Math.max(sw, 6, ...rearX.map((x) => 2 * Math.abs(x) + 0.6)), 4, W - 0.8));
   let frontHalf = span / 2;
   let frontFlown = flown;
-  if (onFront) {
-    frontHalf = Math.max(frontHalf, ...fabric.map((s) => Math.abs(s.x) + 0.3));
-    const outer = Math.max(0, ...fabric.filter((s) => s.id !== 'centre').map((s) => Math.abs(s.x) + s.width / 2));
+  if (onFront.length) {
+    frontHalf = Math.max(frontHalf, ...onFront.map((s) => Math.abs(s.x) + 0.3));
+    const outer = Math.max(0, ...onFront.filter((s) => s.id !== 'centre').map((s) => Math.abs(s.x) + s.width / 2));
     if (outer > 0 && !flown) {
       if (outer + 0.35 <= halfW - 0.45) frontHalf = Math.max(frontHalf, outer + 0.35);
       else {
@@ -736,13 +905,13 @@ export function analyze(plan: EventPlan): Analysis {
   // a truss that only carries projectors stands a step behind the front lights, so neither is in the other’s way
   const frontLineZ = frontTruss ? frontZl : Math.min(frontZl + (plan.front > 0 ? 1.2 : 0), halfL - 1.5);
   const trusses: TrussLine[] = [];
-  if (frontTruss || onFront) trusses.push(truss('front', frontLineZ, round2(frontHalf * 2), trim, frontFlown));
+  if (frontTruss || onFront.length) trusses.push(truss('front', frontLineZ, round2(frontHalf * 2), trim, frontFlown));
   if (backTruss) trusses.push(truss('back', backZ + 0.35, span, trim));
-  if (farTruss || onBack) trusses.push(truss('far', farZ, farSpan, Math.min(trim, H - 0.4)));
+  if (farTruss || onBack.length) trusses.push(truss('far', farZ, farSpan, Math.min(trim, H - 0.4)));
   // where the projectors hang on each truss
   const farHalf = farSpan / 2 - 0.3;
   const hungAt: Record<TrussLine['id'], number[]> = {
-    front: onFront ? fabric.map((s) => s.x) : [],
+    front: onFront.map((s) => s.x),
     back: [],
     far: rearX.map((x) => round2(clamp(x, -farHalf, farHalf))),
   };
@@ -755,6 +924,13 @@ export function analyze(plan: EventPlan): Analysis {
     if (role === 'back') return [round2(x * 0.8), round2(sh + 1.2), round2(talentZ + 0.4)];
     if (role === 'mover') return [round2(x * 1.5), 0.6, round2(Math.min(halfL - 1, frontZ + depth * 0.35))];
     return [round2(x * (role === 'far' ? 0.5 : 0.7)), round2(talentY), round2(talentZ)];
+  };
+  // A light is named by its kind and its place in the row. The one that makes it is told where the light was dragged to,
+  // if it was; a pair on two sides is dragged together, and keeps its place under one name.
+  const seen: Record<FixtureRole, number> = { front: 0, far: 0, back: 0, mover: 0, uplight: 0 };
+  const add = (role: FixtureRole, make: (m: Move) => Pick<Fixture, 'pos' | 'target' | 'on'> & { move?: string }) => {
+    const id = `${role}${seen[role]++}`;
+    fixtures.push({ id, move: id, role, ...make(moved(id)) });
   };
 
   // lights that go on a truss are spread along it together, so that two kinds never land in one place
@@ -781,85 +957,117 @@ export function analyze(plan: EventPlan): Analysis {
     spread(roles.length, t.x1 - t.x0 - 0.3).forEach((x, i) => {
       const role = roles[i];
       // a light that would hang where a projector does moves over
-      const at = round2(hungAt[t.id].reduce((v, p) => (Math.abs(v - p) < 0.45 ? p + (v < p ? -0.45 : 0.45) : v), x));
-      fixtures.push({ role, pos: [at, hangAt(t), t.z], target: lookAt(role, at), on: 'truss' });
+      const home = round2(hungAt[t.id].reduce((v, p) => (Math.abs(v - p) < 0.45 ? p + (v < p ? -0.45 : 0.45) : v), x));
+      // dragged, it slides along the truss
+      add(role, (m) => {
+        const at = m ? (within(m[0], t.x0 + 0.2, t.x1 - 0.2) ?? home) : home;
+        return { pos: [at, hangAt(t), t.z], target: lookAt(role, at), on: 'truss' };
+      });
     });
   }
   if (!moversOn && plan.movers > 0) {
     // no truss to carry them: moving heads stand on the floor of the stage, upstage
     spread(plan.movers, sw - 0.8).forEach((x) =>
-      fixtures.push({
-        role: 'mover',
-        pos: [x, round2(sh + 0.28), round2(backZ + 0.3)],
-        target: [round2(x * 1.5), round2(Math.min(H - 0.5, sh + 3)), round2(Math.min(halfL - 1, frontZ + 3))],
-        on: 'floor',
+      add('mover', (m) => {
+        const [px, pz] = putAt(m, x, round2(backZ + 0.3), [-(sw / 2 - 0.3), sw / 2 - 0.3], [backZ + 0.3, frontZ - 0.5]);
+        return {
+          pos: [px, round2(sh + 0.28), pz],
+          target: [round2(px * 1.5), round2(Math.min(H - 0.5, sh + 3)), round2(Math.min(halfL - 1, frontZ + 3))],
+          on: 'floor',
+        };
       }),
     );
   }
-  // Lights off the truss hang from the ceiling or are fixed to a wall.
-  const mounted = (role: FixtureRole, pos: Vec3, on: 'ceiling' | 'wall', target = lookAt(role, pos[0])) =>
-    fixtures.push({ role, pos, target, on });
+  // Lights off the truss hang from the ceiling or are fixed to a wall; dragged, they slide over the ceiling or along
+  // the wall.
   if (plan.frontOn === 'ceiling')
-    spread(plan.front, span).forEach((x) => mounted('front', [x, trim, frontZl], 'ceiling'));
+    spread(plan.front, span).forEach((x) =>
+      add('front', (m) => {
+        const [px, pz] = putAt(m, x, frontZl, [-(halfW - 0.3), halfW - 0.3], [frontZ + 0.6, halfL - 0.5]);
+        return { pos: [px, trim, pz], target: lookAt('front', px), on: 'ceiling' };
+      }),
+    );
   if (plan.frontOn === 'walls')
     for (let i = 0; i < plan.front; i++) {
-      // on both side walls in turn, each a little further from the stage than the last
+      // on both side walls in turn, each pair a little further from the stage than the last; a pair is dragged together
       const side = i % 2 === 0 ? -1 : 1;
-      mounted(
-        'front',
-        [
-          round2(side * (halfW - 0.15)),
-          round2(clamp(trim, sh + 2.6, H - 0.3)),
-          round2(Math.min(halfL - 0.3, frontZl + Math.floor(i / 2) * 0.7)),
-        ],
-        'wall',
-        [round2(side * sw * 0.2), round2(talentY), round2(talentZ)],
-      );
+      const pair = `fw${Math.floor(i / 2)}`;
+      add('front', () => {
+        const home = round2(Math.min(halfL - 0.3, frontZl + Math.floor(i / 2) * 0.7));
+        const m = moved(pair);
+        return {
+          pos: [
+            side * round2(halfW - 0.15),
+            round2(clamp(trim, sh + 2.6, H - 0.3)),
+            m ? (within(m[1], frontZ + 0.6, halfL - 0.5) ?? home) : home,
+          ],
+          target: [side * round2(sw * 0.2), round2(talentY), round2(talentZ)],
+          on: 'wall',
+          move: pair,
+        };
+      });
     }
   if (!farTruss)
     spread(plan.far, Math.min(W - 1, Math.max(sw, 6))).forEach((x) =>
-      mounted('far', [x, round2(Math.min(3.8, H - 0.3)), round2(halfL - 0.15)], 'wall'),
+      add('far', (m) => {
+        const z = round2(halfL - 0.15);
+        const [px] = putAt(m, x, z, [-(halfW - 0.5), halfW - 0.5], [z, z]);
+        return { pos: [px, round2(Math.min(3.8, H - 0.3)), z], target: lookAt('far', px), on: 'wall' };
+      }),
     );
-  if (!backTruss) spread(plan.back, span).forEach((x) => mounted('back', [x, trim, round2(backZ + 0.35)], 'ceiling'));
+  if (!backTruss)
+    spread(plan.back, span).forEach((x) =>
+      add('back', (m) => {
+        const [px, pz] = putAt(m, x, round2(backZ + 0.35), [-(halfW - 0.3), halfW - 0.3], [backZ - 0.2, frontZ - 0.5]);
+        return { pos: [px, trim, pz], target: lookAt('back', px), on: 'ceiling' };
+      }),
+    );
   const middle = screens.find((s) => s.id === 'centre');
   if (plan.uplights > 0) {
     // Along the drape behind the stage first: in front of it and clear of the screen, so they light the cloth and not
-    // the picture. The rest go down the side walls.
+    // the picture. The rest go down the side walls. Whatever stands on the left stands on the right too, in the same
+    // place, and dragging one drags its pair.
     const cloth = plan.drape ? drapeZ(plan, backZ) : -halfL + 0.05;
     const reach = (plan.drape ? drapeWidth(plan) : Math.min(W - 0.4, sw + 4)) / 2 - 0.15;
     const keep = middle ? middle.width / 2 + 0.3 : 0;
-    const wanted = plan.uplights <= 4 ? plan.uplights : Math.ceil(plan.uplights / 2);
+    const each = plan.uplights / 2;
+    const wanted = each <= 2 ? each : Math.ceil(each / 2);
     const fit = (length: number) => (length > 0 ? Math.floor(length / 0.35) + 1 : 0);
-    const atBack = Math.min(wanted, keep ? 2 * fit(reach - keep) : fit(2 * reach));
-    const sides = plan.uplights - atBack;
+    const atBack = Math.min(wanted, keep ? fit(reach - keep) : Math.floor(fit(2 * reach) / 2));
     const between = (n: number, from: number, to: number) =>
       Array.from({ length: n }, (_, i) => round2(from + ((to - from) * (i + 0.5)) / n));
-    const left = Math.ceil(atBack / 2);
-    const xs = keep
-      ? [...between(left, -reach, -keep), ...between(atBack - left, keep, reach)]
-      : spread(atBack, 2 * reach);
-    for (const x of xs)
-      fixtures.push({
-        role: 'uplight',
-        pos: [x, 0.14, round2(cloth + 0.15)],
-        target: [x, Math.min(H, 3.6), round2(cloth)],
-        on: 'floor',
-      });
-    for (let i = 0; i < sides; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const rows = Math.ceil(sides / 2);
-      const z = round2(-halfL + 1 + (Math.floor(i / 2) + 0.5) * ((L * 0.6) / rows));
-      fixtures.push({
-        role: 'uplight',
-        pos: [round2(side * (halfW - 0.2)), 0.14, z],
-        target: [round2(side * (halfW - 0.02)), Math.min(H, 3.6), z],
-        on: 'floor',
-      });
+    // the left ones from the outside in; the right ones are the same, turned round
+    const left = keep ? between(atBack, -reach, -keep) : spread(2 * atBack, 2 * reach).slice(0, atBack);
+    left.forEach((home, k) => {
+      const pair = `up${k}`;
+      const m = moved(pair);
+      const x = m ? (within(-Math.abs(m[0]), -reach, -(keep || 0.2)) ?? home) : home;
+      for (const side of [-1, 1])
+        add('uplight', () => ({
+          pos: [side < 0 ? x : round2(-x), 0.14, round2(cloth + 0.15)],
+          target: [side < 0 ? x : round2(-x), Math.min(H, 3.6), round2(cloth)],
+          on: 'floor',
+          move: pair,
+        }));
+    });
+    const rest = each - atBack;
+    for (let p = 0; p < rest; p++) {
+      const pair = `uw${p}`;
+      const home = round2(-halfL + 1 + (p + 0.5) * ((L * 0.6) / rest));
+      const m = moved(pair);
+      const z = m ? (within(m[1], -halfL + 0.8, halfL - 0.8) ?? home) : home;
+      for (const side of [-1, 1])
+        add('uplight', () => ({
+          pos: [side * round2(halfW - 0.2), 0.14, z],
+          target: [side * round2(halfW - 0.02), Math.min(H, 3.6), z],
+          on: 'floor',
+          move: pair,
+        }));
     }
   }
 
   // ---- cameras
-  const cameras: CameraSpot[] = [];
+  const camerasBase: CameraSpot[] = [];
   const aim: Vec3 = lectern ? [lectern.x, sh + 1.4, lectern.z] : [0, sh + 1.4, round2(frontZ - sd / 2)];
   // one on a tripod at the very back of the hall, clear of the desk and the truss towers; the others on brackets on
   // the side walls
@@ -872,70 +1080,190 @@ export function analyze(plan: EventPlan): Analysis {
       !(desk && Math.abs(desk.z - z) < 1.6 && Math.abs(desk.x - x) < desk.width / 2 + 0.55);
     const beside = desk ? [desk.x + desk.width / 2 + 0.7, desk.x - desk.width / 2 - 0.7] : [];
     const x = [2.7, -2.7, 1.8, -1.8, ...beside, halfW - 0.5, 0.5 - halfW, 0].find(free) ?? halfW - 0.5;
-    cameras.push({ where: 'back', pos: [round2(x), 1.8, z], target: aim });
+    camerasBase.push({ id: 'cam0', where: 'back', pos: [round2(x), 1.8, z], target: aim });
   }
   for (const side of [1, -1].slice(0, Math.max(0, plan.cameras - 1)))
-    cameras.push({
+    camerasBase.push({
+      id: `cam${camerasBase.length}`,
       where: side > 0 ? 'right' : 'left',
-      pos: [round2(side * (halfW - 0.2)), round2(Math.min(2.8, H - 0.3)), round2(Math.min(frontZ + 3.4, halfL - 1))],
+      pos: [side * round2(halfW - 0.2), round2(Math.min(2.8, H - 0.3)), round2(Math.min(frontZ + 3.4, halfL - 1))],
       target: aim,
     });
 
   // ---- projectors
-  const projectors: Projector[] = [];
   const frontLine = trusses.find((t) => t.id === 'front');
   const farLine = trusses.find((t) => t.id === 'far');
-  fabric.forEach((s, i) => {
+  // One projector: where the plan puts it, or where it was dragged to, kept to what its kind of place allows. Hung from
+  // the ceiling it goes anywhere over the hall; on a truss it slides along it; on a cart it stands off the stage.
+  const projectorFor = (s: ScreenSpec, m: Move): Projector => {
+    const spot = spotOf(s);
     let pos: Vec3;
     let base = 0;
-    if (plan.projector === 'rear') {
-      pos = [s.x, s.y, round2(Math.max(-halfL + 0.25, s.z - rules.throwRear * s.width))];
-    } else if (plan.projector === 'floor') {
+    if (spot === 'rear') {
+      const home = round2(Math.max(-halfL + 0.25, s.z - rules.throwRear * s.width));
+      const [x, z] = putAt(
+        m,
+        s.x,
+        home,
+        [s.x - s.width / 2 + 0.3, s.x + s.width / 2 - 0.3],
+        [-halfL + 0.25, s.z - 0.5],
+      );
+      pos = [x, s.y, z];
+    } else if (spot === 'floor') {
       // on the floor, or on the stage, right under the screen
+      let x = s.x;
       let z = s.z + clamp(rules.throwFloor * s.width, 0.5, 2.5);
       if (Math.abs(s.x) < sw / 2) z = Math.min(z, Math.max(s.z + 0.4, frontZ - 0.25));
-      base = plan.stage && Math.abs(s.x) < sw / 2 && z < frontZ ? sh : 0;
-      pos = [s.x, round2(base + 0.12), round2(z)];
-    } else if (plan.projector === 'ceiling') {
+      if (m) {
+        x = within(m[0], s.x - s.width / 2, s.x + s.width / 2) ?? x;
+        z = within(m[1], s.z + 0.3, Math.abs(x) < sw / 2 ? Math.max(s.z + 0.4, frontZ - 0.25) : s.z + 3) ?? z;
+      }
+      base = plan.stage && Math.abs(x) < sw / 2 && z < frontZ ? sh : 0;
+      pos = [x, round2(base + 0.12), round2(z)];
+    } else if (spot === 'ceiling') {
       const up = H - 0.35;
+      let x = s.x;
       let z = s.z + (plan.projectorThrow ?? rules.throwCeiling * s.width);
       // left to itself, it hangs on the stage side of the front lights, so they are never in its way
-      if (plan.projectorThrow === null && rig && z > rig.z - 0.45 && shades(rig, [s.x, up, z], s)) z = rig.z - 0.45;
+      if (plan.projectorThrow === null && rig && z > rig.z - 0.45 && shades(rig, [x, up, z], s)) z = rig.z - 0.45;
       z = round2(clamp(z, s.z + 1, halfL - 0.4));
+      if (m) {
+        x = within(m[0], -(halfW - 0.4), halfW - 0.4) ?? x;
+        z = within(m[1], s.z + 1, halfL - 0.4) ?? z;
+      }
       let y = up;
       // set beyond them by hand, it comes down far enough to look under them
-      if (rig && shades(rig, [s.x, up, z], s)) {
+      if (rig && shades(rig, [x, up, z], s)) {
         const top = s.y + s.height / 2;
         y = clamp(top + (rig.low - 0.05 - top) / ((rig.z - s.z) / (z - s.z)), 2.4, up);
       }
-      pos = [s.x, round2(y), z];
-    } else if (plan.projector === 'truss' && frontLine) {
-      pos = [s.x, round2(frontLine.h - 0.35), frontLine.z];
-    } else if (plan.projector === 'back' && farLine) {
-      pos = [hungAt.far[i], round2(farLine.h - 0.35), farLine.z];
+      pos = [x, round2(y), z];
+    } else if (spot === 'truss' && frontLine) {
+      const [x] = putAt(m, s.x, frontLine.z, [frontLine.x0 + 0.3, frontLine.x1 - 0.3], [frontLine.z, frontLine.z]);
+      pos = [x, round2(frontLine.h - 0.35), frontLine.z];
+    } else if (spot === 'back' && farLine) {
+      const home = hungAt.far[onBack.indexOf(s)] ?? 0;
+      const [x] = putAt(m, home, farLine.z, [farLine.x0 + 0.3, farLine.x1 - 0.3], [farLine.z, farLine.z]);
+      pos = [x, round2(farLine.h - 0.35), farLine.z];
     } else {
       // a low cart in front of the screen: seated guests look over it, and it stands off the stage
+      let x = s.x;
       let z = Math.max(Math.min(s.z + rules.throwNear * s.width, frontZ + 1.4), s.z + 1.5);
       if (Math.abs(s.x) < sw / 2 + 0.45) z = Math.max(z, frontZ + 0.6);
-      pos = [s.x, rules.cart.lens, round2(Math.min(z, halfL - 0.4))];
+      z = Math.min(z, halfL - 0.4);
+      if (m) {
+        x = within(m[0], -(halfW - 0.4), halfW - 0.4) ?? x;
+        z = within(m[1], Math.abs(x) < sw / 2 + 0.45 ? frontZ + 0.6 : s.z + 1, Math.min(frontZ + 4, halfL - 0.4)) ?? z;
+      }
+      pos = [x, rules.cart.lens, round2(z)];
     }
-    projectors.push({
+    return {
       screen: s.id,
-      spot: plan.projector,
+      spot,
       pos,
       target: [s.x, s.y, s.z],
       throw: round2(Math.hypot(pos[0] - s.x, pos[2] - s.z)),
       lumens: lumensFor(s.width),
       base,
-    });
+    };
+  };
+  const projectorsBase = fabric.map((s) => projectorFor(s, null));
+
+  // ---- chairs and tables, clear of everything that stands on the floor
+  // The guests are seated around what the plan puts on the floor, not around what was dragged: so a loudspeaker, a
+  // camera or a cart that is moved leaves the chairs where they were.
+  const blocked: Rect[] = [...deskBlock];
+  const block = (x: number, z: number, w: number, d: number) => blocked.push(rectAt(x, z, w, d));
+  for (const t of trusses) for (const x of t.towers) block(x, t.z, 1.1, 1.1);
+  for (const s of speakersBase) if (s.kind !== 'delay') block(s.pos[0], s.pos[2], 1, 1);
+  for (const c of camerasBase) if (c.where === 'back') block(c.pos[0], c.pos[2], 1, 1);
+  for (const p of projectorsBase) if (p.spot === 'cart' || p.spot === 'floor') block(p.pos[0], p.pos[2], 0.9, 0.9);
+
+  const placed = seat(plan, { frontZ, depth, blocked });
+  const wished = plan.guests;
+  if (plan.seating !== 'none' && wished !== null && wished > placed.capacity)
+    notes.push(
+      `Only ${placed.capacity} of ${wished} guests fit like this. Try a longer or wider hall, a shallower stage or another seating style.`,
+    );
+
+  // ---- what was dragged: set after the guests are seated
+  const range = (lo: number, hi: number): readonly [number, number] => [lo, hi];
+  // the nearest side screen: loudspeakers keep clear of it
+  const clearOf = Math.min(
+    halfW + 1,
+    ...screens.filter((s) => s.id !== 'centre').map((s) => Math.abs(s.x) - s.width / 2),
+  );
+  const speakers = speakersBase.map((s): Speaker => {
+    const m = moved(s.id);
+    if (!m) return s;
+    const [, y, z] = s.pos;
+    if (s.kind === 'delay') {
+      // along the wall it hangs on, among the guests
+      const last = Math.max(frontZ + 2.5, frontZ + deep - 0.3);
+      const [, nz] = putAt(m, s.pos[0], z, range(s.pos[0], s.pos[0]), range(frontZ + 2.5, last));
+      return { ...s, pos: [s.pos[0], y, nz] };
+    }
+    // beside the stage, on the side it is dragged to, and never in front of a side screen
+    const lo = sw / 2 + (s.kind === 'array' ? 0.5 : 0.4);
+    const hi = Math.min(halfW - 0.45, clearOf - (s.kind === 'array' ? 0.65 : 0.4));
+    const side = Math.sign(m[0]) || Math.sign(s.pos[0]) || 1;
+    const x = within(Math.abs(m[0]), lo, hi);
+    const nz = within(m[1], backZ + 0.5, frontZ + (s.kind === 'array' ? 0.8 : 1.2));
+    return { ...s, pos: [x === null ? s.pos[0] : round2(side * x), y, nz ?? z] };
   });
-  if (plan.projector === 'rear') {
-    const short = projectors.findIndex((p, i) => p.throw < 0.6 * fabric[i].width);
+  const cameras = camerasBase.map((c): CameraSpot => {
+    const m = moved(c.id);
+    if (!m) return c;
+    const [x, z] =
+      c.where === 'back'
+        ? putAt(m, c.pos[0], c.pos[2], [-(halfW - 0.45), halfW - 0.45], [halfL - 0.95, halfL - 0.45])
+        : putAt(m, c.pos[0], c.pos[2], range(c.pos[0], c.pos[0]), [frontZ + 1, halfL - 1]);
+    return { ...c, pos: [x, c.pos[1], z] };
+  });
+  const projectors = fabric.map((s) => projectorFor(s, moved(`pj${s.id}`)));
+
+  // Chairs and tables: a table takes its chairs along, unless a chair was dragged on its own.
+  let seating = placed;
+  if (Object.keys(plan.moves).some((name) => /^[ct][-0-9]/.test(name))) {
+    const across: readonly [number, number] = [-(halfW - 0.3), halfW - 0.3];
+    const along: readonly [number, number] = [frontZ + 0.6, halfL - 0.3];
+    const carried = new Map<number, [number, number]>();
+    const tables = placed.tables.map((t, k) => {
+      const m = moved(t.id);
+      if (!m) return t;
+      const [x, z] = putAt(m, t.x, t.z, across, along);
+      carried.set(k, [x - t.x, z - t.z]);
+      return { ...t, x, z };
+    });
+    const chairs = placed.chairs.map((c) => {
+      const own = c.id ? moved(c.id) : null;
+      if (own) {
+        const [x, z] = putAt(own, c.x, c.z, across, along);
+        return { ...c, x, z };
+      }
+      const by = c.of === undefined ? undefined : carried.get(c.of);
+      return by ? { ...c, x: round2(clamp(c.x + by[0], ...across)), z: round2(clamp(c.z + by[1], ...along)) } : c;
+    });
+    const nearest = Math.min(
+      ...chairs.map((c) => c.z - rules.seat.size / 2),
+      ...tables.map((t) => t.z - t.d / 2 - (t.kind === 'round' ? 0.55 : 0)),
+    );
+    seating = { ...placed, chairs, tables, first: placed.first === null ? null : round2(nearest - frontZ) };
+  }
+  const farthest = Math.max(
+    0,
+    ...seating.chairs.map((c) => Math.hypot(c.x, c.z - screenZ)),
+    ...seating.tables.map((t) => Math.hypot(t.x, t.z - screenZ)),
+  );
+
+  // ---- what the projectors throw on the people on the stage and on the lights
+  if (projectors.some((p) => p.spot === 'rear')) {
+    const short = projectors.findIndex((p, i) => p.spot === 'rear' && p.throw < 0.6 * fabric[i].width);
     if (short >= 0)
       notes.push(
         `Rear projection needs about ${len(rules.throwRear * fabric[short].width)} behind the screen. A shorter hall would be better served by front projection or an LED wall.`,
       );
-    if (crampedBehind && fabric.some((s) => s.id === 'centre'))
+    if (crampedBehind && plan.projector === 'rear' && fabric.some((s) => s.id === 'centre'))
       warnings.push('Rear projection: confirm the depth behind the stage on site.');
   }
   if (rig && projectors.some((p, i) => p.spot !== 'rear' && shades(rig, p.pos, fabric[i])))
@@ -947,7 +1275,7 @@ export function analyze(plan: EventPlan): Analysis {
     ...(panel?.seats.map((c) => ({ x: c.x, z: c.z, top: sh + 1.3 })) ?? []),
     ...(lectern ? [{ x: lectern.x, z: lectern.z - 0.4, top: sh + 1.75 }] : []),
   ];
-  const shaded = projectors.some((p, i) => {
+  const shadowed = projectors.find((p, i) => {
     const s = fabric[i];
     const low = s.y - s.height / 2;
     return people.some((q) => {
@@ -957,34 +1285,14 @@ export function analyze(plan: EventPlan): Analysis {
       return Math.abs(q.x - across) < (s.width / 2) * (1 - t) + 0.25 && q.top > low + (p.pos[1] - low) * t;
     });
   });
-  if (shaded)
+  if (shadowed)
     notes.push(
       `People on stage are in the projector’s light, so they would cast shadows on the screen. ${
-        plan.projector === 'cart' || plan.projector === 'floor'
+        shadowed.spot === 'cart' || shadowed.spot === 'floor'
           ? 'A projector under the ceiling, rear projection or screens at the sides would avoid that.'
           : 'Rear projection, an LED wall or screens at the sides would avoid that.'
       }`,
     );
-
-  // ---- chairs and tables, clear of everything that stands on the floor
-  const blocked: Rect[] = [...deskBlock];
-  const block = (x: number, z: number, w: number, d: number) => blocked.push(rectAt(x, z, w, d));
-  for (const t of trusses) for (const x of t.towers) block(x, t.z, 1.1, 1.1);
-  for (const s of speakers) if (s.kind !== 'delay') block(s.pos[0], s.pos[2], 1, 1);
-  for (const c of cameras) if (c.where === 'back') block(c.pos[0], c.pos[2], 1, 1);
-  for (const p of projectors) if (p.spot === 'cart' || p.spot === 'floor') block(p.pos[0], p.pos[2], 0.9, 0.9);
-
-  const seating = seat(plan, { frontZ, depth, blocked });
-  const wished = plan.guests;
-  if (plan.seating !== 'none' && wished !== null && wished > seating.capacity)
-    notes.push(
-      `Only ${seating.capacity} of ${wished} guests fit like this. Try a longer or wider hall, a shallower stage or another seating style.`,
-    );
-  const farthest = Math.max(
-    0,
-    ...seating.chairs.map((c) => Math.hypot(c.x, c.z - screenZ)),
-    ...seating.tables.map((t) => Math.hypot(t.x, t.z - screenZ)),
-  );
 
   const analysis: Analysis = {
     stage,
@@ -1050,7 +1358,8 @@ function seat(plan: EventPlan, { frontZ, blocked }: Area): Seats {
     const chairs: Chair[] = [];
     for (let z = frontZ + rules.firstRow; z + size / 2 <= z1 + 1e-6; z += rowPitch)
       for (const x of across(sw, 0))
-        if (clear(rectAt(x, z, size, size))) chairs.push({ x, z: round2(z), rot: Math.PI });
+        if (clear(rectAt(x, z, size, size)))
+          chairs.push({ id: spotId('c', x, round2(z)), x, z: round2(z), rot: Math.PI });
     const taken = chairs.slice(0, wished(chairs.length));
     return {
       ...empty,
@@ -1068,14 +1377,19 @@ function seat(plan: EventPlan, { frontZ, blocked }: Area): Seats {
       for (const x of across(t.w, 0.03)) {
         if (!clear({ x0: x - t.w / 2, x1: x + t.w / 2, z0: z - t.d / 2, z1: z + 0.8 })) continue;
         places.push({
-          table: { kind: 'class', x, z: round2(z), w: t.w, d: t.d },
-          chairs: [-0.6, 0, 0.6].map((dx) => ({ x: round2(x + dx), z: round2(z + 0.55), rot: Math.PI })),
+          table: { id: spotId('t', x, round2(z)), kind: 'class', x, z: round2(z), w: t.w, d: t.d },
+          chairs: [-0.6, 0, 0.6].map((dx) => ({
+            id: spotId('c', round2(x + dx), round2(z + 0.55)),
+            x: round2(x + dx),
+            z: round2(z + 0.55),
+            rot: Math.PI,
+          })),
         });
       }
     const capacity = places.length * t.seats;
     const guests = wished(capacity);
     const used = places.slice(0, Math.ceil(guests / t.seats));
-    const chairs = used.flatMap((p) => p.chairs).slice(0, guests);
+    const chairs = used.flatMap((p, k) => p.chairs.map((c) => ({ ...c, of: k }))).slice(0, guests);
     return {
       chairs,
       tables: used.map((p) => p.table),
@@ -1092,17 +1406,20 @@ function seat(plan: EventPlan, { frontZ, blocked }: Area): Seats {
     const places: EventTable[] = [];
     for (let z = frontZ + 1.4 + r; z + r <= z1 + 0.2; z += kind.d + 1.45)
       for (const x of across(2 * r, 0.4))
-        if (round(x, z, r)) places.push({ kind: 'round', x, z: round2(z), w: kind.d, d: kind.d });
+        if (round(x, z, r))
+          places.push({ id: spotId('t', x, round2(z)), kind: 'round', x, z: round2(z), w: kind.d, d: kind.d });
     const capacity = places.length * per;
     const guests = wished(capacity);
     const tables = places.slice(0, Math.ceil(guests / per));
-    const chairs: Chair[] = tables.flatMap((t) =>
+    const chairs: Chair[] = tables.flatMap((t, k) =>
       Array.from({ length: per }, (_, i) => {
         // cabaret leaves the side facing the stage open, so nobody has their back to it
         const a =
           plan.seating === 'cabaret' ? (i - (per - 1) / 2) * ((Math.PI * 1.1) / per) : (2 * Math.PI * (i + 0.5)) / per;
         const away = kind.d / 2 + 0.25;
-        return { x: round2(t.x + Math.sin(a) * away), z: round2(t.z + Math.cos(a) * away), rot: a + Math.PI };
+        const cx = round2(t.x + Math.sin(a) * away);
+        const cz = round2(t.z + Math.cos(a) * away);
+        return { id: spotId('c', cx, cz), x: cx, z: cz, rot: a + Math.PI, of: k };
       }),
     );
     return {
@@ -1119,7 +1436,8 @@ function seat(plan: EventPlan, { frontZ, blocked }: Area): Seats {
   const places: EventTable[] = [];
   for (let z = frontZ + 2.4; z + 0.6 <= z1 + 1e-6; z += c.pitch)
     for (const x of across(c.d, c.pitch - c.d))
-      if (round(x, z, 0.7)) places.push({ kind: 'cocktail', x, z: round2(z), w: c.d, d: c.d });
+      if (round(x, z, 0.7))
+        places.push({ id: spotId('t', x, round2(z)), kind: 'cocktail', x, z: round2(z), w: c.d, d: c.d });
   const area = Math.max(0, x1 - x0) * Math.max(0, z1 - frontZ - 1);
   const capacity = Math.min(rules.maxGuests, Math.floor(area / c.perPerson));
   const guests = wished(capacity);
@@ -1197,11 +1515,11 @@ function equipment(plan: EventPlan, a: Analysis): Item[] {
       'Video',
       `Projection screen, ${s.id}`,
       1,
-      `${len(s.width)} × ${len(s.height)}${plan.projector === 'rear' ? ', rear-projection fabric' : ''}`,
+      `${len(s.width)} × ${len(s.height)}${a.projectors.find((p) => p.screen === s.id)?.spot === 'rear' ? ', rear-projection fabric' : ''}`,
     );
   const placed: Record<ProjectorSpot, string> = {
     cart: 'on a low cart',
-    floor: 'ultra-short throw, on the floor',
+    floor: 'ultra-short throw, on the floor or the stage',
     rear: 'behind the screen',
     ceiling: 'hung from the ceiling',
     truss: 'on the front truss',
@@ -1322,6 +1640,26 @@ function equipment(plan: EventPlan, a: Analysis): Item[] {
   return items;
 }
 
+// The boxes of a line array, from the top one down. Each hangs from the front edge of the one above and looks a little
+// further down, so the array curves like the letter J: straight at the top, and tucked back toward the stage at the
+// bottom, with its front bulging toward the guests. `y` and `z` are the middle of the box (z from the array's own
+// place, along the hall), `tilt` is how far it looks down, in radians.
+export function arrayBoxes(boxes: number, top: number, splay = 0.035) {
+  const { box, depth } = rules.array;
+  let edgeY = top; // where the front of the next box hangs
+  let edgeZ = depth / 2;
+  return Array.from({ length: boxes }, (_, i) => {
+    const tilt = i * splay;
+    const [sin, cos] = [Math.sin(tilt), Math.cos(tilt)];
+    // the middle of the front face, then the middle of the box a half depth behind it
+    const faceY = edgeY - (box / 2) * cos;
+    const faceZ = edgeZ - (box / 2) * sin;
+    edgeY -= box * cos;
+    edgeZ -= box * sin;
+    return { y: faceY + (depth / 2) * sin, z: faceZ - (depth / 2) * cos, tilt };
+  });
+}
+
 // The pipe and drape behind the stage: where it stands, how wide and how high.
 export const drapeZ = (plan: EventPlan, backZ: number) => round2(Math.max(-plan.length / 2 + 0.08, backZ - 0.3));
 export const drapeWidth = (plan: EventPlan) => round2(Math.min(plan.width - 0.4, plan.stageWidth + 4));
@@ -1367,6 +1705,11 @@ function check(plan: EventPlan, a: Analysis) {
   if (a.stage.on && a.stage.height >= 0.8)
     warnings.push('Stage of 0.8 m (32 in) or more: guard rails, steps with handrails and a ramp if needed.');
   if (a.seating.seated > 300) warnings.push('Over 300 guests: confirm exits, aisle widths and the venue’s occupancy.');
+  const dragged = movedCount(plan);
+  if (dragged)
+    warnings.push(
+      `The client placed ${dragged} ${dragged === 1 ? 'thing' : 'things'} by hand in the planner: the drawings show that layout, so confirm it on site.`,
+    );
   if (a.speakers.some((s) => s.kind === 'delay')) warnings.push('Delay loudspeakers: set their delay at sound check.');
   if (a.fixtures.some((f) => f.on === 'ceiling') || a.projectors.some((p) => p.spot === 'ceiling'))
     warnings.push('Hung from the ceiling: confirm that the venue allows it and where it has hanging points.');
@@ -1434,7 +1777,7 @@ export const scenarios: Scenario[] = [
       guests: 350,
       screen: 'led',
       sides: 'projection',
-      projector: 'cart',
+      sideProjector: 'cart',
       cameras: 2,
       sound: 'array',
       subs: 4,
@@ -1463,7 +1806,7 @@ export const scenarios: Scenario[] = [
       guests: 200,
       screen: 'none',
       sides: 'projection',
-      projector: 'back',
+      sideProjector: 'back',
       subs: 2,
       wireless: 2,
       front: 6,
@@ -1561,6 +1904,8 @@ const KEYS = [
   'beams',
   'coverage',
   'projectorThrow',
+  'sideProjector',
+  'moves',
 ] as const satisfies readonly (keyof EventPlan)[];
 
 // marks the code as an event plan, so it is never read as a room plan or the other way round
