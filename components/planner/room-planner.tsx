@@ -1125,7 +1125,7 @@ export default function RoomPlanner() {
         </div>
       </div>
 
-      <div className="planner-stage">
+      <div className="planner-stage" data-sheet={sheet ?? undefined}>
         <PlannerScene
           plan={scenePlan}
           analysis={analysis}

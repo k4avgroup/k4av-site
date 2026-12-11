@@ -606,6 +606,39 @@
   .planner[data-last] .planner-stage {
     position: static;
   }
+
+  /* the view buttons run along the top: a column of them would hide the right side of the picture */
+  .planner-views {
+    top: 8px;
+    right: 8px;
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
+    gap: 4px;
+  }
+  .planner-views button {
+    min-width: 0;
+    padding: 8px 8px;
+    font-size: 0.66rem;
+  }
+  /* a diagram or a drawing needs more room than the 3D picture does */
+  .planner-stage[data-sheet] {
+    height: min(640px, calc(100vh - 134px));
+    height: min(640px, calc(100dvh - 134px));
+  }
+  .planner-flow-sheet {
+    padding: 50px 8px 12px;
+  }
+  .planner-plans-sheet {
+    padding: 50px 8px 8px;
+  }
+  .planner-flow-tabs {
+    top: 50px;
+    right: 8px;
+    left: 8px;
+  }
+  .planner-flow-sheet:has(.planner-flow-tabs) {
+    padding-top: 96px;
+  }
 }
 
 /* ---- the short first look: choices folded under "More options", and the plain list for the client ---- */

@@ -718,13 +718,14 @@ function PendantMic({ position, ceiling }: { position: Vec3; ceiling: number }) 
   return (
     <group>
       <group position={[position[0], top - depth / 2, position[2]]}>
+        {/* dark, so a small thing in mid air still reads against a pale wall */}
         <mesh>
           <boxGeometry args={[size, depth, size]} />
-          <meshStandardMaterial color="#f5f7f9" />
+          <meshStandardMaterial color="#232932" />
         </mesh>
         <mesh position={[0, -depth / 2 - 0.0008, 0]}>
           <boxGeometry args={[size * 0.74, 0.0016, size * 0.74]} />
-          <meshStandardMaterial color="#2a2f37" />
+          <meshStandardMaterial color="#11151b" />
         </mesh>
         <mesh position={[0, -depth / 2 - 0.002, 0]} rotation={[Math.PI / 2, 0, 0]}>
           <ringGeometry args={[size * 0.13, size * 0.19, 20]} />

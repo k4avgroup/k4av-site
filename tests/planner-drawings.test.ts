@@ -225,6 +225,34 @@ test('no label stands on a line, and no dimension number on a shape: on the scre
   assert.ok(looked > 100000, `a great many shapes were looked at: ${looked}`);
 });
 
+test('the speaker tags of the cabling plan are not printed across the speakers', () => {
+  let tags = 0;
+  for (const { label, plan: room } of rooms) {
+    for (const extra of crowded) {
+      const plan = normalizePlan({ ...room, ...extra });
+      const a = analyze(plan);
+      const printed = buildSheets(plan, a, '2026-01-01', false, true).flatMap((page) => page.placed);
+      for (const d of [...buildAllDrawings(plan, a), ...printed.map((p) => p.drawing)]) {
+        if (d.id !== 'cabling') continue;
+        const marks = d.prims.filter((p): p is Extract<Prim, { k: 'circle' }> => p.k === 'circle' && p.s === 'speaker');
+        for (const p of d.prims) {
+          if (p.k !== 'text' || p.t !== 'CS') continue;
+          tags++;
+          const b = textBox(p);
+          for (const c of marks) {
+            const half =
+              Math.min(b.x1, c.x + c.r) - Math.max(b.x0, c.x - c.r) > 1.2 &&
+              Math.min(b.y1, c.y + c.r) - Math.max(b.y0, c.y - c.r) > 1.2;
+            const inside = b.x0 >= c.x - c.r && b.x1 <= c.x + c.r && b.y0 >= c.y - c.r && b.y1 <= c.y + c.r;
+            assert.ok(inside || !half, `${label} ${JSON.stringify(extra)}: "CS" lies across a speaker`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(tags > 500, `a great many tags were looked at: ${tags}`);
+});
+
 test('the title block is made of whole lines: nothing is cut at the bottom of a sheet, and a long legend is wrapped', () => {
   const plan = applyPreset(applyRoomType(base, 'huddle'), 'standard');
   const a = analyze(plan);

@@ -125,10 +125,22 @@ export const labelsClash = (a: Box, b: Box) =>
 
 // `soft` marks the faint edge of a camera's field of view: writing keeps off it where it can, but may cross it
 type Seg = { x1: number; y1: number; x2: number; y2: number; at: number; soft: boolean };
-type Fill = Box & { at: number };
+type Fill = Box & { at: number; s: Style };
 type Obstacles = { segs: Seg[]; fills: Fill[]; solids: [number, number][][] };
 // the styles drawn as an outline, without a fill: a label on one of them is on its line
 const OUTLINE = new Set<Style>(['wall', 'floor', 'ref', 'rackfree', 'rack-laptop', 'table', 'fov']);
+// the small marks of equipment and people: writing stands wholly inside one or wholly off it
+const SYMBOL = new Set<Style>(['speaker', 'camera', 'mic', 'control', 'display', 'device', 'rack', 'person']);
+const within = (a: Box, b: Box) => a.x0 >= b.x0 - 0.5 && a.x1 <= b.x1 + 0.5 && a.y0 >= b.y0 - 0.5 && a.y1 <= b.y1 + 0.5;
+// Is the writing half on a mark? The mark it stands wholly inside is its own.
+const onMark = (ob: Obstacles, box: Box) =>
+  ob.fills.some(
+    (f) =>
+      SYMBOL.has(f.s) &&
+      Math.min(box.x1, f.x1) - Math.max(box.x0, f.x0) > 1 &&
+      Math.min(box.y1, f.y1) - Math.max(box.y0, f.y0) > 1 &&
+      !within(box, f),
+  );
 
 // What the writing has to keep off: the lines (the grid aside), the edges of outlines, and the solid shapes. `at` is the
 // order of drawing: a line that a solid shape drawn later covers (a cable ending inside a speaker) is hidden.
@@ -155,7 +167,7 @@ function obstacles(prims: Prim[]): Obstacles {
           ],
           at,
         );
-      } else fills.push({ x0: p.x, x1: p.x + p.w, y0: p.y, y1: p.y + p.h, at });
+      } else fills.push({ x0: p.x, x1: p.x + p.w, y0: p.y, y1: p.y + p.h, at, s: p.s });
     } else if (p.k === 'circle') {
       if (OUTLINE.has(p.s)) {
         edges(
@@ -165,7 +177,7 @@ function obstacles(prims: Prim[]): Obstacles {
           ]),
           at,
         );
-      } else fills.push({ x0: p.x - p.r, x1: p.x + p.r, y0: p.y - p.r, y1: p.y + p.r, at });
+      } else fills.push({ x0: p.x - p.r, x1: p.x + p.r, y0: p.y - p.r, y1: p.y + p.r, at, s: p.s });
     } else if (p.k === 'poly') {
       edges(p.pts, at, p.s === 'fov');
       if (!OUTLINE.has(p.s)) solids.push(p.pts);
@@ -241,10 +253,20 @@ export function labelsInTheWay(d: { prims: Prim[] }): TextPrim[] {
   });
 }
 
+// The places of a tag inside the box it belongs to, the nearest first.
+function nudges(p: TextPrim, home: Box): TextPrim[] {
+  const b = textBox(p);
+  const out: TextPrim[] = [];
+  for (let dx = Math.ceil(home.x0 - b.x0); dx <= home.x1 - b.x1; dx += 2)
+    for (let dy = Math.ceil(home.y0 - b.y0); dy <= home.y1 - b.y1; dy++) out.push({ ...p, x: p.x + dx, y: p.y + dy });
+  const far = (t: TextPrim) => Math.abs(t.x - p.x) * 0.6 + Math.abs(t.y - p.y);
+  return out.sort((a, c) => far(a) - far(c));
+}
+
 // Puts the writing in order, once the drawing is done. The numbers of the dimensions come first: each takes the
 // best of the places its dimension offers (and, failing those, a shorter wording), clear of lines, of shapes and of the
-// other numbers. Then a tag that lands on another label or on a line steps aside, to the nearest free place; titles and
-// the writing on the screens stay where they are, and of two tags the later one moves.
+// other numbers. Then a tag that lands on another label, on a line or half on a mark of equipment steps aside, to the
+// nearest free place; titles and the writing on the screens stay where they are, and of two tags the later one moves.
 function declutter(g: Sheet) {
   const { prims, numbers } = g;
   const ob = obstacles(prims);
@@ -292,11 +314,20 @@ function declutter(g: Sheet) {
       return texts.some((o, j) => j !== i && (j < i || fixed(o)) && labelsClash(mine, textBox(o)));
     };
     const onLine = (t: TextPrim) => inTheWay(ob, t, at).line;
-    if (!onLabel(p) && !onLine(p)) return;
+    const half = (t: TextPrim) => onMark(ob, textBox(t));
+    if (!onLabel(p) && !onLine(p) && !half(p)) return;
     const spots: TextPrim[] = [p, ...steps.map(([dx, dy]): TextPrim => ({ ...p, x: p.x + dx, y: p.y + dy }))];
-    // free of both; failing that, at least off the other label
+    const free = (t: TextPrim) => !onLabel(t) && !onLine(t);
+    // a tag inside a box of its own (a rack, a cabinet) stays in it when it can, shifting by a little at a time
+    const here = textBox(p);
+    const home = ob.fills.find((f) => within(here, f));
+    const indoors = home && nudges(p, home).find((t) => free(t) && !half(t));
+    // free of everything; failing that, off the lines and labels; failing that, at least off the other label
     const spot =
-      spots.find((t) => !onLabel(t) && !onLine(t)) ?? (onLabel(p) ? spots.find((t) => !onLabel(t)) : undefined);
+      indoors ??
+      spots.find((t) => free(t) && !half(t)) ??
+      spots.find(free) ??
+      (onLabel(p) ? spots.find((t) => !onLabel(t)) : undefined);
     if (spot) {
       p.x = spot.x;
       p.y = spot.y;
