@@ -89,6 +89,8 @@ type Plan2D = ReturnType<typeof planView>;
 
 // The shapes of a plan, placed in hall coordinates (x across the hall, z from the stage end), whichever way it is laid.
 type Label = Extract<Prim, { k: 'text' }>;
+// two tags side by side keep this far apart, or on paper they read as one word
+const TAG_GAP = 4;
 
 function planView(plan: EventPlan, opts: EventDrawingOptions, chain: number, across: number) {
   const { width: W, length: L } = plan;
@@ -360,7 +362,7 @@ export function floorPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOption
   const width = widthFor(v.width);
   const end = caption(g, v.ox, v.height + 28, eventDrawingTitles.floor, plan, legend, width, !!opts.bare);
   const height = Math.max(v.height + BOTTOM - (opts.bare ? 24 : 0), end);
-  declutter(g, { w: width, h: height });
+  declutter(g, { w: width, h: height }, TAG_GAP);
   return {
     id: 'floor',
     title: eventDrawingTitles.floor,
@@ -453,7 +455,8 @@ export function riggingPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
   const free = (p: Label) => {
     const b = textBox(p);
     if (b.x0 < 2 || b.y0 < 2 || b.x1 > widthFor(v.width) - 2 || b.y1 > v.height + 20) return false;
-    if (g.prims.some((q) => q.k === 'text' && labelsClash(b, textBox(q)))) return false;
+    const wide = { ...b, x0: b.x0 - TAG_GAP, x1: b.x1 + TAG_GAP };
+    if (g.prims.some((q) => q.k === 'text' && labelsClash(wide, textBox(q)))) return false;
     return !labelsInTheWay({ prims: [...g.prims, p] }).includes(p);
   };
   const put = (p: Label) => g.text(p.x, p.y, p.t, p.s, p.a, p.rot);
@@ -532,7 +535,7 @@ export function riggingPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
   const width = widthFor(v.width);
   const end = caption(g, v.ox, v.height + 28, eventDrawingTitles.ceiling, plan, legend, width, !!opts.bare);
   const height = Math.max(v.height + BOTTOM - (opts.bare ? 24 : 0), end);
-  declutter(g, { w: width, h: height });
+  declutter(g, { w: width, h: height }, TAG_GAP);
   return {
     id: 'ceiling',
     title: eventDrawingTitles.ceiling,
@@ -659,7 +662,7 @@ export function frontElevation(plan: EventPlan, a: Analysis, opts: EventDrawingO
   const bottom = Y(0) + 62;
   const end = caption(g, ox, bottom, eventDrawingTitles.front, plan, legend, width, !!opts.bare);
   const height = Math.max(bottom + 48 - (opts.bare ? 20 : 0), end);
-  declutter(g, { w: width, h: height });
+  declutter(g, { w: width, h: height }, TAG_GAP);
   return {
     id: 'front',
     title: eventDrawingTitles.front,
@@ -826,7 +829,7 @@ export function sideSection(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
   const bottom = Y(0) + 86;
   const end = caption(g, ox, bottom, eventDrawingTitles.side, plan, legend, widthFor(width), !!opts.bare);
   const height = Math.max(bottom + 48 - (opts.bare ? 20 : 0), end);
-  declutter(g, { w: widthFor(width), h: height });
+  declutter(g, { w: widthFor(width), h: height }, TAG_GAP);
   return {
     id: 'side',
     title: eventDrawingTitles.side,

@@ -127,8 +127,12 @@ test('no label runs off its sheet or prints on top of another label, in any even
         boxes.forEach((b, i) => {
           const inside = b.x0 >= -1 && b.y0 >= -1 && b.x1 <= d.width + 2.5 && b.y1 <= d.height + 0.5;
           assert.ok(inside, `${where}: "${labels[i].t}" is cut off by the edge of the sheet`);
-          for (let j = i + 1; j < boxes.length; j++)
-            assert.ok(!labelsClash(b, boxes[j]), `${where}: "${labels[i].t}" is on top of "${labels[j].t}"`);
+          // tags that only touch read as one word, so between them there is room to spare
+          const wide = { ...b, x0: b.x0 - 1.75, x1: b.x1 + 1.75 };
+          for (let j = i + 1; j < boxes.length; j++) {
+            const tags = labels[i].s !== 'dim' && labels[j].s !== 'dim';
+            assert.ok(!labelsClash(tags ? wide : b, boxes[j]), `${where}: "${labels[i].t}" runs into "${labels[j].t}"`);
+          }
         });
         looked += labels.length;
       }

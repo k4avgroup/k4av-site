@@ -296,8 +296,9 @@ function nudges(p: TextPrim, home: Box): TextPrim[] {
 // best of the places its dimension offers (and, failing those, a shorter wording), clear of lines, of shapes and of the
 // other numbers. Then a tag that lands on another label, on a line or half on a mark of equipment steps aside, to the
 // nearest free place; titles and the writing on the screens stay where they are, and of two tags the later one moves.
-// With `size` (the drawing's width and height) nothing is moved off the drawing.
-export function declutter(g: Sheet, size?: { w: number; h: number }) {
+// With `size` (the drawing's width and height) nothing is moved off the drawing. With `gap`, a tag also keeps that far
+// from the writing beside it, so that two do not read as one word.
+export function declutter(g: Sheet, size?: { w: number; h: number }, gap = 0) {
   const { prims, numbers } = g;
   const off = (t: TextPrim) => {
     if (!size) return false;
@@ -346,7 +347,8 @@ export function declutter(g: Sheet, size?: { w: number; h: number }) {
     if (fixed(p)) return;
     const at = order.get(p) ?? 0;
     const onLabel = (t: TextPrim) => {
-      const mine = textBox(t);
+      const box = textBox(t);
+      const mine = { ...box, x0: box.x0 - gap, x1: box.x1 + gap };
       return texts.some((o, j) => j !== i && (j < i || fixed(o)) && labelsClash(mine, textBox(o)));
     };
     const onLine = (t: TextPrim) => inTheWay(ob, t, at).line;
