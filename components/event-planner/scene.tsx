@@ -937,12 +937,38 @@ function useGrab() {
 
 // An invisible grip over something that can be moved: it lights up under the pointer, and the thing goes where it is
 // dragged. `at` is the middle of the thing, and the height of the plane it slides on.
-function Handle({ name, at, size, onMove }: { name: string; at: Vec3; size: Vec3; onMove: Moved }) {
+function Handle({
+  name,
+  at,
+  size,
+  reach = 1,
+  onMove,
+}: {
+  name: string;
+  at: Vec3;
+  size: Vec3;
+  reach?: number; // how wide the grip may grow, in metres, when the thing is only a few pixels wide on the screen
+  onMove: Moved;
+}) {
   const { grab, held } = useGrab();
   const get = useThree((s) => s.get);
   const [lit, setLit] = useState(false);
+  const body = useRef<Mesh>(null);
+  // A light or a camera is a few pixels wide in a view of the whole hall: its grip grows, so that a finger or a mouse
+  // can take it, but never wider than the gap to its neighbours.
+  useFrame(({ camera, size: view }) => {
+    const m = body.current;
+    if (!m) return;
+    const metresPerPixel =
+      (2 * Math.tan(((camera as PerspectiveCamera).fov * Math.PI) / 360) * camera.position.distanceTo(m.position)) /
+      view.height;
+    const base = Math.max(size[0], size[2]);
+    const wide = Math.min(Math.max(base, 18 * metresPerPixel), Math.max(base, reach));
+    m.scale.set(wide / base, 1, wide / base);
+  });
   return (
     <mesh
+      ref={body}
       position={at}
       onPointerDown={(e) => {
         if (
@@ -1036,6 +1062,7 @@ function Grips({ a, onMove }: { a: Analysis; onMove: Moved }) {
           name={f.move}
           at={[f.pos[0], f.pos[1] + (f.role === 'uplight' ? 0 : 0.05), f.pos[2]]}
           size={f.role === 'uplight' ? [0.4, 0.4, 0.4] : [0.5, 0.5, 0.5]}
+          reach={f.role === 'uplight' ? 0.45 : 0.9}
           onMove={onMove}
         />
       ))}
