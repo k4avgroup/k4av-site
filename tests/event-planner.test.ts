@@ -497,6 +497,13 @@ test('what was dragged stays through other changes, and is forgotten when it no 
   // the same for a light when the row it hangs in changes
   assert.ok(!names(change(p, { front: p.front + 1 })).includes(lamp.move));
   assert.ok(!names(change(p, { frontOn: 'ceiling' })).includes(lamp.move));
+  // the screens at the sides keep their projectors when the middle screen changes, and lose them when they change
+  const cart = a.projectors.find((x) => x.screen === 'left');
+  assert.ok(cart);
+  const car = moveTo(plan, 'pjleft', cart.pos[0], cart.pos[2] + 1);
+  assert.ok('pjleft' in change(car, { screen: 'projection' }).moves);
+  assert.ok(!('pjleft' in change(car, { sides: 'led' }).moves));
+  assert.ok(!('pjleft' in change(car, { sideProjector: 'ceiling' }).moves));
   // other changes leave everything alone
   assert.deepEqual(change(p, { movers: p.movers + 1 }).moves, p.moves);
   assert.deepEqual(change(p, { stageDepth: p.stageDepth + 0.5 }).moves, p.moves);

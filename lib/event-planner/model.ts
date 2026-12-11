@@ -325,7 +325,7 @@ const forgets: Partial<Record<keyof EventPlan, RegExp>> = {
   movers: /^mover[0-9]/,
   uplights: /^u[pw][0-9]/,
   drape: /^u[pw][0-9]/,
-  screen: /^(pj|u[pw])/,
+  screen: /^(pjcentre|u[pw])/,
   sides: /^pj(left|right)$/,
   projector: /^pjcentre$/,
   sideProjector: /^pj(left|right)$/,

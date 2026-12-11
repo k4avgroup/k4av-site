@@ -1110,16 +1110,7 @@ function ProjectorBody({
           </mesh>
         </>
       )}
-      {spot === 'ceiling' && (
-        <>
-          <Drop at={[0, 0.09, 0]} to={plan.height - y} />
-          {/* an easy place to take hold of it */}
-          <mesh>
-            <sphereGeometry args={[0.45, 10, 8]} />
-            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-          </mesh>
-        </>
-      )}
+      {spot === 'ceiling' && <Drop at={[0, 0.09, 0]} to={plan.height - y} />}
       {(spot === 'truss' || spot === 'back') && truss && <Drop at={[0, 0.09, 0]} to={truss.h - y} />}
       <mesh geometry={cone} raycast={() => null}>
         <meshBasicMaterial color="#fff6d6" transparent opacity={0.06} side={DoubleSide} depthWrite={false} />
@@ -1685,7 +1676,8 @@ export default function EventScene({
         <Lights plan={plan} a={analysis} />
         <Audience plan={plan} a={analysis} onMove={onMove} />
         <Desk a={analysis} bounds={bounds} onMove={(x, z) => onMove('desk', x, z)} />
-        <Grips a={analysis} onMove={onMove} />
+        {/* seen from the side or from a seat, the pointer says nothing about where on the floor it is: there the picture is moved instead */}
+        {(view.name === 'iso' || view.name === 'top') && <Grips a={analysis} onMove={onMove} />}
       </ClipContext.Provider>
       <Controls plan={plan} a={analysis} view={view} />
       <CaptureBridge plan={plan} a={analysis} onReady={onReady} />
