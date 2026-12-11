@@ -48,7 +48,14 @@ export type Style =
   | 'rack-blank'
   | 'head'
   | 'group'
-  | 'table';
+  | 'table'
+  // the live event drawings
+  | 'stage'
+  | 'truss'
+  | 'tower'
+  | 'light'
+  | 'beam'
+  | 'drape';
 export type TextStyle = 'label' | 'small' | 'dim' | 'title' | 'ondark';
 export type Prim =
   | { k: 'rect'; x: number; y: number; w: number; h: number; s: Style; r?: number }
@@ -84,7 +91,7 @@ const MARGIN = { top: 70, bottom: 84 };
 const SIDE = { plan: { left: 66, right: 30 }, wall: { left: 92, right: 96 }, section: { left: 96, right: 60 } };
 const bottomSpace = (o: DrawingOptions) => MARGIN.bottom - (o.bare ? 26 : 0);
 const fit = (w: number, h: number) => Math.max(14, Math.min(64, 560 / w, 380 / h));
-const unique = (values: number[], step = 0.05) => {
+export const unique = (values: number[], step = 0.05) => {
   const out: number[] = [];
   for (const v of [...values].sort((a, b) => a - b)) if (!out.some((o) => Math.abs(o - v) < step)) out.push(v);
   return out;
@@ -128,9 +135,31 @@ type Seg = { x1: number; y1: number; x2: number; y2: number; at: number; soft: b
 type Fill = Box & { at: number; s: Style };
 type Obstacles = { segs: Seg[]; fills: Fill[]; solids: [number, number][][] };
 // the styles drawn as an outline, without a fill: a label on one of them is on its line
-const OUTLINE = new Set<Style>(['wall', 'floor', 'ref', 'rackfree', 'rack-laptop', 'table', 'fov']);
+const OUTLINE = new Set<Style>([
+  'wall',
+  'floor',
+  'ref',
+  'rackfree',
+  'rack-laptop',
+  'table',
+  'fov',
+  'stage',
+  'truss',
+  'beam',
+]);
 // the small marks of equipment and people: writing stands wholly inside one or wholly off it
-const SYMBOL = new Set<Style>(['speaker', 'camera', 'mic', 'control', 'display', 'device', 'rack', 'person']);
+const SYMBOL = new Set<Style>([
+  'speaker',
+  'camera',
+  'mic',
+  'control',
+  'display',
+  'device',
+  'rack',
+  'person',
+  'light',
+  'tower',
+]);
 const within = (a: Box, b: Box) => a.x0 >= b.x0 - 0.5 && a.x1 <= b.x1 + 0.5 && a.y0 >= b.y0 - 0.5 && a.y1 <= b.y1 + 0.5;
 // Is the writing half on a mark? The mark it stands wholly inside is its own.
 const onMark = (ob: Obstacles, box: Box) =>
@@ -179,7 +208,7 @@ function obstacles(prims: Prim[]): Obstacles {
         );
       } else fills.push({ x0: p.x - p.r, x1: p.x + p.r, y0: p.y - p.r, y1: p.y + p.r, at, s: p.s });
     } else if (p.k === 'poly') {
-      edges(p.pts, at, p.s === 'fov');
+      edges(p.pts, at, p.s === 'fov' || p.s === 'beam');
       if (!OUTLINE.has(p.s)) solids.push(p.pts);
     }
   });
@@ -267,8 +296,14 @@ function nudges(p: TextPrim, home: Box): TextPrim[] {
 // best of the places its dimension offers (and, failing those, a shorter wording), clear of lines, of shapes and of the
 // other numbers. Then a tag that lands on another label, on a line or half on a mark of equipment steps aside, to the
 // nearest free place; titles and the writing on the screens stay where they are, and of two tags the later one moves.
-function declutter(g: Sheet) {
+// With `size` (the drawing's width and height) nothing is moved off the drawing.
+export function declutter(g: Sheet, size?: { w: number; h: number }) {
   const { prims, numbers } = g;
+  const off = (t: TextPrim) => {
+    if (!size) return false;
+    const b = textBox(t);
+    return b.x0 < 0 || b.y0 < 0 || b.x1 > size.w || b.y1 > size.h;
+  };
   const ob = obstacles(prims);
   const order = new Map(prims.map((p, at) => [p, at]));
   const placed: Box[] = [];
@@ -281,6 +316,7 @@ function declutter(g: Sheet) {
       return (
         (way.solid ? 4 : 0) +
         (placed.some((b) => labelsClash(box, b)) ? 4 : 0) +
+        (off(text) ? 8 : 0) +
         (way.line ? 1 : 0) +
         (way.soft ? 0.25 : 0)
       );
@@ -317,7 +353,7 @@ function declutter(g: Sheet) {
     const half = (t: TextPrim) => onMark(ob, textBox(t));
     if (!onLabel(p) && !onLine(p) && !half(p)) return;
     const spots: TextPrim[] = [p, ...steps.map(([dx, dy]): TextPrim => ({ ...p, x: p.x + dx, y: p.y + dy }))];
-    const free = (t: TextPrim) => !onLabel(t) && !onLine(t);
+    const free = (t: TextPrim) => !onLabel(t) && !onLine(t) && !off(t);
     // a tag inside a box of its own (a rack, a cabinet) stays in it when it can, shifting by a little at a time
     const here = textBox(p);
     const home = ob.fills.find((f) => within(here, f));
@@ -327,7 +363,7 @@ function declutter(g: Sheet) {
       indoors ??
       spots.find((t) => free(t) && !half(t)) ??
       spots.find(free) ??
-      (onLabel(p) ? spots.find((t) => !onLabel(t)) : undefined);
+      (onLabel(p) ? spots.find((t) => !onLabel(t) && !off(t)) : undefined);
     if (spot) {
       p.x = spot.x;
       p.y = spot.y;
@@ -336,7 +372,7 @@ function declutter(g: Sheet) {
 }
 
 // Collects shapes and knows how to draw a dimension line between two points.
-function sheet() {
+export function sheet() {
   const prims: Prim[] = [];
   // the number of each dimension, with the places it may stand and the wordings it may take (the best first);
   // `declutter` chooses
@@ -414,7 +450,7 @@ function sheet() {
   return { prims, numbers, rect, circle, line, poly, text, dim };
 }
 
-type Sheet = ReturnType<typeof sheet>;
+export type Sheet = ReturnType<typeof sheet>;
 
 // A dimension's wording: the name and the length, or the length alone where the name finds no room.
 const worded = (name: string, length: string): string[] => [`${name} ${length}`, length];
@@ -437,7 +473,7 @@ const measure = (t: string, size: number) => {
 };
 // Breaks phrases into lines no wider than `max` pixels. A line breaks between two phrases; a phrase wider than the sheet
 // breaks at its spaces.
-function wrapPhrases(parts: string[], max: number, size: number, sep: string) {
+export function wrapPhrases(parts: string[], max: number, size: number, sep: string) {
   const lines: string[] = [];
   let current = '';
   const flush = () => {

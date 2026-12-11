@@ -35,6 +35,12 @@ export const drawingStyles = `
 .s-group{fill:#e9eef3}
 .s-table{fill:none;stroke:#8896a5;stroke-width:.7}
 .s-person{fill:#cfe0ff;stroke:#3a6fd8;stroke-width:1.2}
+.s-stage{fill:#efe3d0;stroke:#8a7556;stroke-width:1.4}
+.s-truss{fill:#dfe3e8;stroke:#3d4852;stroke-width:1.2}
+.s-tower{fill:#7b8794;stroke:#323f4b;stroke-width:1}
+.s-light{fill:#ffe8a3;stroke:#b7791f;stroke-width:1.2}
+.s-beam{fill:rgba(240,180,41,.07);stroke:#d69e2e;stroke-width:.7;stroke-dasharray:4 3}
+.s-drape{fill:none;stroke:#52606d;stroke-width:3;stroke-dasharray:5 2}
 .s-frame{fill:none;stroke:#1f2933;stroke-width:1.4}
 .s-rule{fill:none;stroke:#1f2933;stroke-width:.8}
 text{font-family:Arial,Helvetica,sans-serif}

@@ -1,0 +1,36 @@
+/* The live event planner. The layout comes from the room planner's styles; these are the few things of its own. */
+.planner-group h3 {
+  margin: 14px 0 2px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.planner-group .planner-items {
+  margin-bottom: 4px;
+}
+.event-planner .planner-warnings {
+  margin-top: 16px;
+}
+/* how many guests the picture seats */
+.event-count {
+  position: absolute;
+  left: 14px;
+  bottom: 10px;
+  z-index: 1;
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgb(20 24 30 / 78%);
+  color: #d6dde6;
+  font-size: 0.75rem;
+  pointer-events: none;
+}
+@media (max-width: 700px) {
+  .event-count {
+    left: 8px;
+    bottom: 28px;
+    font-size: 0.65rem;
+  }
+}

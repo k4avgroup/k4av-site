@@ -48,7 +48,7 @@ export function buildPdf(pages: PdfPage[], info: { title: string; creator?: stri
   );
   object(
     3,
-    `<< /Title ${literal(info.title)} /Creator ${literal(info.creator ?? 'K4 AV Group room planner')} /Producer ${literal('K4 AV Group room planner')} /CreationDate ${pdfDate(info.date ?? new Date())} >>`,
+    `<< /Title ${literal(info.title)} /Creator ${literal(info.creator ?? 'K4 AV Group room planner')} /Producer ${literal(info.creator ?? 'K4 AV Group room planner')} /CreationDate ${pdfDate(info.date ?? new Date())} >>`,
   );
   pages.forEach((page, i) => {
     const id = pageObject(i);

@@ -1,11 +1,13 @@
+import { analyze as analyzeEvent, decodePlan as decodeEventPlan } from './event-planner/model.ts';
+import { estimateSections as eventSections } from './event-planner/summary.ts';
 import { analyze, decodePlan } from './planner/model.ts';
 import { estimateSections, type EstimateSection } from './planner/summary.ts';
 import { siteOrigin } from './site-url.ts';
 import type { InquiryInput } from './validation.ts';
 
-// The email the business gets for a new inquiry: what the person typed and, when a room plan came with it, the full
-// estimate for it (equipment, schedule, rack) and a link that opens the plan in the detailed view. Kept apart from the
-// sending, so it can be tested.
+// The email the business gets for a new inquiry: what the person typed and, when a room or event plan came with it, the
+// full list for it (equipment, schedule, rack, or crew) and a link that opens the plan in the detailed view. Kept apart
+// from the sending, so it can be tested.
 const HIDDEN = new Set(['website', 'startedAt', 'turnstileToken', 'items', 'kind', 'division', 'plan']);
 const labels: Record<string, string> = {
   name: 'Name',
@@ -23,6 +25,8 @@ const labels: Record<string, string> = {
   preferredContact: 'Preferred contact',
   message: 'Message',
 };
+// for an event, these two mean something particular
+const eventLabels: Record<string, string> = { timeline: 'Event date', location: 'Venue' };
 
 const escapeHtml = (value: string) =>
   value.replace(
@@ -32,10 +36,13 @@ const escapeHtml = (value: string) =>
 const clean = (value: string) => value.replace(/[\r\n]+/g, ' ').trim();
 const show = (value: unknown) => (Array.isArray(value) ? value.join(', ') : String(value ?? ''));
 
-// The full estimate for a room plan that came with the request, or nothing if the code does not hold a plan.
+// The full list for a plan that came with the request, or nothing if the code does not hold a plan.
 export function planEstimate(code: string | undefined, origin = siteOrigin): EstimateSection[] {
   if (!code) return [];
   try {
+    // an event plan carries a mark of its own, so it is tried first: a room plan would be read out of any list
+    const event = decodeEventPlan(code);
+    if (event) return eventSections(event, analyzeEvent(event), `${origin}/events/planner?staff=1#p=${code}`);
     const plan = decodePlan(code);
     if (!plan) return [];
     return estimateSections(plan, analyze(plan), `${origin}/integration/planner?staff=1#p=${code}`);
@@ -47,7 +54,10 @@ export function planEstimate(code: string | undefined, origin = siteOrigin): Est
 export function composeInquiryEmail(id: string, input: InquiryInput, snapshot: unknown, origin = siteOrigin) {
   const rows = Object.entries(input)
     .filter(([name, value]) => !HIDDEN.has(name) && value !== undefined && show(value) !== '')
-    .map(([name, value]) => [labels[name] ?? name, show(value)] as const);
+    .map(([name, value]) => {
+      const label = (input.division === 'events' ? eventLabels[name] : undefined) ?? labels[name] ?? name;
+      return [label, show(value)] as const;
+    });
   const items = Array.isArray(snapshot)
     ? snapshot.map((item: { model?: string; manufacturer?: string; quantity?: number }) =>
         `${item.manufacturer ?? ''} ${item.model ?? ''} x ${item.quantity ?? 1}`.trim(),

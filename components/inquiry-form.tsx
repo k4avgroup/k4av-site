@@ -16,7 +16,8 @@ type Props = {
   defaultService?: string;
   context?: string;
   plan?: string;
-  // 'planner' is the short form that sits inside the room planner: name, email, phone and a comment
+  // 'planner' is the short form that sits inside a planner: name, email, phone and a comment, and for an event its date
+  // and venue
   variant?: 'planner';
   division?: 'integration' | 'events';
   onSuccess?: () => void;
@@ -227,11 +228,13 @@ export function InquiryForm({
         {field('name', 'Your name', 'text', true)}
         {field('email', 'Email', 'email', true)}
         {field('phone', 'Phone (optional)', 'tel')}
+        {division === 'events' && field('timeline', 'Event date (optional)')}
+        {division === 'events' && field('location', 'Venue (optional)')}
         <label className="field full">
           Anything we should know? (optional)
           <textarea name="comment" maxLength={2000} rows={3} />
         </label>
-        <input type="hidden" name="service" value="Commercial AV" />
+        <input type="hidden" name="service" value={division === 'events' ? 'Live Event' : 'Commercial AV'} />
         {plan && <input type="hidden" name="plan" value={plan} />}
         {errors.message && (
           <p role="alert" className="field-error full">
@@ -424,7 +427,9 @@ export function InquiryForm({
       {plan && (
         <>
           <input type="hidden" name="plan" value={plan} />
-          <p className="form-note full">Your room plan is attached, so we can see exactly what you chose.</p>
+          <p className="form-note full">
+            Your {division === 'events' ? 'event' : 'room'} plan is attached, so we can see exactly what you chose.
+          </p>
         </>
       )}
 

@@ -79,7 +79,7 @@ export type DrawingSheet = PrintPage & {
 
 const MARGIN = 22;
 const BAND = 104; // the strip at the bottom, for the scale bar and the title block
-const BLOCK = { w: 330, h: 92 };
+export const BLOCK = { w: 330, h: 92 };
 const PAD = 6;
 
 type Area = { x: number; y: number; w: number; h: number };
@@ -110,7 +110,7 @@ const paperFor = (plan: Plan) => (plan.unit === 'm' ? papers.metric : papers.imp
 const scalesFor = (plan: Plan) => (plan.unit === 'm' ? metricScales : imperialScales);
 
 // The frame of a sheet, the rule above the strip at the bottom, and the area inside for the drawings.
-function pageGeometry(paper: Paper) {
+export function pageGeometry(paper: Paper) {
   const frame = { x: MARGIN, y: MARGIN, w: paper.w - 2 * MARGIN, h: paper.h - 2 * MARGIN };
   const rule = frame.y + frame.h - BAND;
   const area = { x: frame.x + PAD, y: frame.y + PAD, w: frame.w - 2 * PAD, h: rule - frame.y - 2 * PAD };
@@ -118,7 +118,7 @@ function pageGeometry(paper: Paper) {
 }
 
 // A scale bar at most 220 points long, with a round length: 1, 2, 5 m, or 3, 10, 20 ft.
-function scaleBarFor(frame: PrintPage['frame'], ppm: number, metric: boolean): ScaleBar {
+export function scaleBarFor(frame: PrintPage['frame'], ppm: number, metric: boolean): ScaleBar {
   const perUnit = metric ? ppm : ppm * 0.3048; // points for one metre, or one foot
   const totals = metric ? [1, 2, 3, 4, 5, 6, 8, 10, 15, 20] : [3, 5, 10, 15, 20, 30, 40, 60];
   const total = [...totals].reverse().find((t) => t * perUnit <= 220) ?? totals[0];
