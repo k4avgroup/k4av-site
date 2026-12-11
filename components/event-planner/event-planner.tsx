@@ -125,6 +125,16 @@ function Width({
   );
 }
 
+// What each way of setting up the projectors means for the room.
+const projectorHint: Record<EventPlan['projector'], string> = {
+  cart: 'Low carts in front of the screen. Seated guests look over them.',
+  floor: 'On the floor right under the screen, with an ultra-short-throw lens. Nothing stands in the room.',
+  rear: 'Behind the screen, so nobody walks through the picture. It needs depth behind the stage.',
+  ceiling: 'Hung from the ceiling, where the venue allows it. Set the distance here, or drag it in the 3D view.',
+  truss: 'Hung under the truss in front of the stage.',
+  back: 'On a truss against the back wall, above and behind the guests.',
+};
+
 // The detailed view is for the business: the equipment list with the crew, and the notes for the quote. The client sees
 // the short list. A link from the request email opens it with ?staff. This only hides detail; it is not a login.
 function staffFromAddress(): boolean {
@@ -165,6 +175,7 @@ export default function EventPlanner() {
   const change = useCallback((changes: Partial<EventPlan>) => setPlan((p) => normalizePlan({ ...p, ...changes })), []);
   const analysis = useMemo(() => analyze(plan), [plan]);
   const moveDesk = useCallback((x: number, z: number) => change({ techX: x, techZ: z }), [change]);
+  const moveProjector = useCallback((m: number) => change({ projectorThrow: m }), [change]);
   const onReady = useCallback((fn: EventCapture) => {
     capture.current = fn;
   }, []);
@@ -507,24 +518,35 @@ export default function EventPlanner() {
                 />
               )}
               {(plan.screen === 'projection' || plan.sides === 'projection') && (
-                <Seg
-                  label="Projectors"
-                  value={plan.projector}
-                  options={[
-                    { value: 'near', label: 'Close to the screen' },
-                    { value: 'far', label: 'From the back of the hall' },
-                    { value: 'rear', label: 'Behind the screen' },
-                  ]}
-                  onChange={(v) => change({ projector: v })}
-                />
+                <>
+                  <Seg
+                    label="Projectors"
+                    value={plan.projector}
+                    options={[
+                      { value: 'cart', label: 'Low cart in front' },
+                      { value: 'floor', label: 'On the floor' },
+                      { value: 'rear', label: 'Behind the screen' },
+                      { value: 'ceiling', label: 'From the ceiling' },
+                      { value: 'truss', label: 'Front truss' },
+                      { value: 'back', label: 'Truss at the back' },
+                    ]}
+                    onChange={(v) => change({ projector: v })}
+                  />
+                  <p className="planner-hint">{projectorHint[plan.projector]}</p>
+                  {plan.projector === 'ceiling' && projectors.length > 0 && (
+                    <Length
+                      label="Projector to screen"
+                      metres={projectors[0].throw}
+                      unit={u}
+                      onChange={(m) => change({ projectorThrow: m })}
+                    />
+                  )}
+                </>
               )}
               <Count label="Cameras" value={plan.cameras} min={0} max={3} onChange={(n) => change({ cameras: n })} />
               <p className="planner-hint">
                 {screens.length > 0 &&
                   `The farthest guest is ${formatLength(seating.farthest, u)} from the screen; the recommended sizes follow from that. `}
-                {staff &&
-                  projectors.length > 0 &&
-                  `Projector lenses: throw ratio ${projectors.map((p) => p.ratio).join(' and ')}. `}
                 {screens.length === 0 && plan.cameras === 0 && 'No video.'}
               </p>
             </>
@@ -609,8 +631,9 @@ export default function EventPlanner() {
                   label="Front lights on"
                   value={plan.frontOn}
                   options={[
-                    { value: 'stands', label: 'Stands' },
-                    { value: 'truss', label: 'A truss' },
+                    { value: 'truss', label: 'Front truss' },
+                    { value: 'ceiling', label: 'Ceiling' },
+                    { value: 'walls', label: 'Side walls' },
                   ]}
                   onChange={(v) => change({ frontOn: v })}
                 />
@@ -622,17 +645,20 @@ export default function EventPlanner() {
                 max={12}
                 onChange={(n) => change({ far: n })}
               />
-              {plan.far > 0 && (
-                <Seg
-                  label="Back-of-hall lights on"
-                  value={plan.farOn}
-                  options={[
-                    { value: 'stands', label: 'Stands' },
-                    { value: 'truss', label: 'A truss' },
-                  ]}
-                  onChange={(v) => change({ farOn: v })}
-                />
-              )}
+              {plan.far > 0 &&
+                (plan.projector === 'back' && projectors.length > 0 ? (
+                  <p className="planner-hint">They hang on the truss at the back, with the projectors.</p>
+                ) : (
+                  <Seg
+                    label="Back-of-hall lights on"
+                    value={plan.farOn}
+                    options={[
+                      { value: 'truss', label: 'Truss at the back' },
+                      { value: 'wall', label: 'Back wall' },
+                    ]}
+                    onChange={(v) => change({ farOn: v })}
+                  />
+                ))}
               <Count
                 label="Back lights behind the stage"
                 value={plan.back}
@@ -645,8 +671,8 @@ export default function EventPlanner() {
                   label="Back lights on"
                   value={plan.backOn}
                   options={[
-                    { value: 'stands', label: 'Stands' },
-                    { value: 'truss', label: 'A truss' },
+                    { value: 'truss', label: 'Upstage truss' },
+                    { value: 'ceiling', label: 'Ceiling' },
                   ]}
                   onChange={(v) => change({ backOn: v })}
                 />
@@ -843,7 +869,14 @@ export default function EventPlanner() {
       </div>
 
       <div className="planner-stage" data-sheet={drawings ? 'plans' : undefined}>
-        <EventScene plan={plan} analysis={analysis} view={view} onReady={onReady} onDeskMove={moveDesk} />
+        <EventScene
+          plan={plan}
+          analysis={analysis}
+          view={view}
+          onReady={onReady}
+          onDeskMove={moveDesk}
+          onThrow={moveProjector}
+        />
         <div className="planner-views" role="group" aria-label="Camera view">
           {views.map((v) => (
             <button key={v.name} type="button" onClick={() => show(v.name)}>

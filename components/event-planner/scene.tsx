@@ -1,7 +1,8 @@
 'use client';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import {
+  AdditiveBlending,
   BoxGeometry,
   BufferGeometry,
   CanvasTexture,
@@ -15,10 +16,12 @@ import {
   Object3D,
   type PerspectiveCamera,
   Plane,
+  Raycaster,
   RepeatWrapping,
   SphereGeometry,
   SRGBColorSpace,
   TOUCH,
+  Vector2,
   Vector3,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -27,6 +30,7 @@ import { ClipContext, ConeVolume, Draggable, facing, Outline } from '@/component
 import {
   drapeHeight,
   drapeWidth,
+  drapeZ,
   rearOpening,
   rules,
   type Analysis,
@@ -149,12 +153,25 @@ function viewPose(plan: EventPlan, a: Analysis, name: EventViewName, aspect: num
   return { ...frame(points, new Vector3(...target), new Vector3(...direction), fov, aspect, free), fov };
 }
 
-function place(camera: PerspectiveCamera, controls: OrbitControls, pose: Pose) {
+// The long lens of the flat views stands far off, where the depth buffer no longer tells apart things a few millimetres
+// from each other, such as a picture and the screen it is on. Nothing is nearer than the hall itself, so the near plane
+// follows the camera.
+function fitDepth(camera: PerspectiveCamera, plan: EventPlan) {
+  const radius = Math.hypot(plan.length, plan.width, plan.height) / 2;
+  const away = camera.position.distanceTo(new Vector3(0, plan.height / 2, 0));
+  const near = Math.max(0.3, (away - radius) * 0.8);
+  if (Math.abs(camera.near - near) < 0.01) return;
+  camera.near = near;
+  camera.updateProjectionMatrix();
+}
+
+function place(camera: PerspectiveCamera, controls: OrbitControls, pose: Pose, plan: EventPlan) {
   camera.fov = pose.fov;
   camera.updateProjectionMatrix();
   camera.position.set(...pose.position);
   controls.target.set(...pose.target);
   controls.update();
+  fitDepth(camera, plan);
 }
 
 function Controls({ plan, a, view }: { plan: EventPlan; a: Analysis; view: EventViewState }) {
@@ -173,7 +190,7 @@ function Controls({ plan, a, view }: { plan: EventPlan; a: Analysis; view: Event
       const { camera, size } = get();
       const aspect = size.width / Math.max(1, size.height);
       const pose = viewPose(latest.current.plan, latest.current.a, name, aspect, freeArea(gl.domElement));
-      place(camera as PerspectiveCamera, c, pose);
+      place(camera as PerspectiveCamera, c, pose, latest.current.plan);
       invalidate();
     },
     [gl, get, invalidate],
@@ -184,7 +201,10 @@ function Controls({ plan, a, view }: { plan: EventPlan; a: Analysis; view: Event
     c.maxPolarAngle = Math.PI / 2 - 0.01;
     c.minDistance = 1.5;
     c.maxDistance = 1500;
-    const onChange = () => invalidate();
+    const onChange = () => {
+      fitDepth(get().camera as PerspectiveCamera, latest.current.plan);
+      invalidate();
+    };
     c.addEventListener('change', onChange);
     controls.current = c;
     set({ controls: c });
@@ -246,10 +266,11 @@ function CaptureBridge({
               fov: cam.fov,
             };
             const aspect = size.width / Math.max(1, size.height);
-            place(cam, orbit, viewPose(latest.current.plan, latest.current.a, view, aspect));
+            const { plan, a } = latest.current;
+            place(cam, orbit, viewPose(plan, a, view, aspect), plan);
             advance(performance.now());
             gl.domElement.toBlob(resolve, type, 0.92);
-            place(cam, orbit, back);
+            place(cam, orbit, back, plan);
             advance(performance.now());
           } else {
             gl.render(scene, camera);
@@ -331,7 +352,6 @@ function crowd(plan: EventPlan, a: Analysis): Place[] {
   const pitch = clamp(Math.sqrt(((x1 - x0) * (z1 - z0)) / wanted), 0.55, 1.7);
   const taken: { x: number; z: number; r: number }[] = [
     ...a.seating.tables.map((t) => ({ x: t.x, z: t.z, r: 0.55 })),
-    ...a.stands.map((s) => ({ x: s.x, z: s.z, r: 0.7 })),
     ...a.speakers.map((s) => ({ x: s.pos[0], z: s.pos[2], r: 0.7 })),
     ...a.trusses.flatMap((t) => t.towers.map((x) => ({ x, z: t.z, r: 0.7 }))),
     ...a.cameras.map((c) => ({ x: c.pos[0], z: c.pos[2], r: 0.7 })),
@@ -460,7 +480,7 @@ function Drape({ plan, a }: { plan: EventPlan; a: Analysis }) {
   const width = drapeWidth(plan);
   const height = drapeHeight(plan, a);
   const folds = useFolds(width);
-  const z = Math.max(-plan.length / 2 + 0.08, a.stage.backZ - 0.3);
+  const z = drapeZ(plan, a.stage.backZ);
   const open = rearOpening(plan, a);
   // behind a rear-projection screen the cloth stands open, or the projector could not see its screen
   const parts = open
@@ -760,17 +780,120 @@ function ScreenBody({ screen, floor, camera }: { screen: ScreenSpec; floor: numb
   );
 }
 
-// A projector with its cone of light to the screen, on a stand, behind the screen, or hung under the front truss.
+// A short arm from the nearest side or back wall to what is fixed there.
+function WallArm({ at, plan }: { at: Vec3; plan: EventPlan }) {
+  const [x, y, z] = at;
+  const toSide = plan.width / 2 - Math.abs(x);
+  const toBack = plan.length / 2 - z;
+  const side = toSide < toBack;
+  const reach = Math.max(0.02, side ? toSide : toBack);
+  return (
+    <mesh position={side ? [x + (Math.sign(x) * reach) / 2, y, z] : [x, y, z + reach / 2]}>
+      <boxGeometry args={side ? [reach, 0.05, 0.05] : [0.05, 0.05, reach]} />
+      <meshStandardMaterial color="#9aa3af" />
+    </mesh>
+  );
+}
+
+// A thin pipe or wire from what hangs to what it hangs from.
+function Drop({ at, to }: { at: Vec3; to: number }) {
+  const [x, y, z] = at;
+  const length = to - y;
+  if (length < 0.05) return null;
+  return (
+    <mesh position={[x, y + length / 2, z]}>
+      <cylinderGeometry args={[0.014, 0.014, length, 6]} />
+      <meshStandardMaterial color="#9aa3af" />
+    </mesh>
+  );
+}
+
+// Something that slides along the hall at its own height, dragged with the mouse or a finger from any view that shows
+// the length of the hall.
+function Slide({
+  at,
+  range,
+  onMove,
+  children,
+}: {
+  at: Vec3;
+  range: readonly [number, number];
+  onMove: (z: number) => void;
+  children: ReactNode;
+}) {
+  const get = useThree((s) => s.get);
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+  const [x, y, z] = at;
+  const grab = (e: ThreeEvent<PointerEvent>) => {
+    e.stopPropagation();
+    const { gl, camera } = get();
+    const orbit = get().controls as OrbitControls | null;
+    const ray = new Raycaster();
+    // where along the rail the pointer is: the point of the rail nearest to the line of sight
+    const along = (ev: { clientX: number; clientY: number }) => {
+      const r = gl.domElement.getBoundingClientRect();
+      ray.setFromCamera(
+        new Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, 1 - ((ev.clientY - r.top) / r.height) * 2),
+        camera,
+      );
+      const { origin, direction } = ray.ray;
+      const open = 1 - direction.z * direction.z;
+      if (open < 0.06) return null; // looking down the rail: the view says nothing about the distance
+      const to = new Vector3(x, y, 0).sub(origin);
+      return (direction.z * direction.dot(to) - to.z) / open;
+    };
+    const start = along(e.nativeEvent);
+    if (start === null) return;
+    const move = (ev: PointerEvent) => {
+      const p = along(ev);
+      if (p !== null) onMove(Math.min(range[1], Math.max(range[0], z + p - start)));
+    };
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      if (orbit) orbit.enabled = true;
+      gl.domElement.style.cursor = '';
+      stop.current = null;
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    stop.current = end;
+    if (orbit) orbit.enabled = false;
+    gl.domElement.style.cursor = 'grabbing';
+  };
+  return (
+    <group
+      onPointerDown={grab}
+      onPointerOver={() => {
+        if (!stop.current) get().gl.domElement.style.cursor = 'grab';
+      }}
+      onPointerOut={() => {
+        if (!stop.current) get().gl.domElement.style.cursor = '';
+      }}
+    >
+      {children}
+    </group>
+  );
+}
+
+// A projector with its cone of light to the screen: on a low cart, on the floor, on a stand behind the screen, hung
+// from the ceiling or on a truss.
 function ProjectorBody({
   projector,
   screen,
-  floor,
+  plan,
+  truss,
 }: {
   projector: Analysis['projectors'][number];
   screen: ScreenSpec;
-  floor: number;
+  plan: EventPlan;
+  truss: TrussLine | undefined;
 }) {
   const [x, y, z] = projector.pos;
+  const { spot, base } = projector;
   const yaw = Math.atan2(screen.x - x, screen.z - z);
   const cone = useDisposal(
     useMemo(() => {
@@ -788,7 +911,8 @@ function ProjectorBody({
       return g;
     }, [screen, x, y, z]),
   );
-  const pole = y - floor - 0.12;
+  const pole = y - base - 0.12;
+  const cart = rules.cart.lens - 0.1; // the top of the cart
   return (
     <group position={[x, y, z]}>
       <group rotation={[0, yaw, 0]}>
@@ -801,19 +925,36 @@ function ProjectorBody({
           <meshStandardMaterial color="#0c0f14" />
         </mesh>
       </group>
-      {projector.on === 'stand' && pole > 0.1 && (
+      {spot === 'cart' && (
+        <mesh position={[0, cart / 2 - y + 0.03, 0]}>
+          <boxGeometry args={[rules.cart.width, cart - 0.06, rules.cart.depth]} />
+          <meshStandardMaterial color="#232932" />
+        </mesh>
+      )}
+      {spot === 'rear' && pole > 0.1 && (
         <>
           <mesh position={[0, -pole / 2 - 0.1, 0]}>
             <cylinderGeometry args={[0.035, 0.035, pole, 10]} />
             <meshStandardMaterial color="#8b929c" />
           </mesh>
-          <mesh position={[0, floor - y + 0.02, 0]}>
+          <mesh position={[0, base - y + 0.02, 0]}>
             <boxGeometry args={[0.6, 0.04, 0.6]} />
             <meshStandardMaterial color="#8b929c" />
           </mesh>
         </>
       )}
-      <mesh geometry={cone}>
+      {spot === 'ceiling' && (
+        <>
+          <Drop at={[0, 0.09, 0]} to={plan.height - y} />
+          {/* an easy place to take hold of it */}
+          <mesh>
+            <sphereGeometry args={[0.45, 10, 8]} />
+            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          </mesh>
+        </>
+      )}
+      {(spot === 'truss' || spot === 'back') && truss && <Drop at={[0, 0.09, 0]} to={truss.h - y} />}
+      <mesh geometry={cone} raycast={() => null}>
         <meshBasicMaterial color="#fff6d6" transparent opacity={0.06} side={DoubleSide} depthWrite={false} />
       </mesh>
     </group>
@@ -849,11 +990,11 @@ function Tripod({ height, spread = 0.45, color = '#9aa3af' }: { height: number; 
   );
 }
 
-function Loudspeaker({ x, y, z, aim }: { x: number; y: number; z: number; aim: Vec3 }) {
+function Loudspeaker({ x, y, z, aim, stand }: { x: number; y: number; z: number; aim: Vec3; stand: boolean }) {
   const quaternion = useMemo(() => facing([x, y, z], aim), [x, y, z, aim]);
   return (
     <group position={[x, 0, z]}>
-      <Tripod height={y - 0.3} />
+      {stand && <Tripod height={y - 0.3} />}
       <group position={[0, y, 0]} quaternion={quaternion}>
         <mesh>
           <boxGeometry args={[0.42, 0.66, 0.36]} />
@@ -934,7 +1075,12 @@ function Sound({ plan, a }: { plan: EventPlan; a: Analysis }) {
       {speakers.map((s, i) => {
         if (s.kind === 'array') return <LineArray key={i} speaker={s} ceiling={plan.height} />;
         const aim: Vec3 = [s.pos[0] * 0.4, 1.3, s.pos[2] + depth * 0.6];
-        return <Loudspeaker key={i} x={s.pos[0]} y={s.pos[1]} z={s.pos[2]} aim={aim} />;
+        return (
+          <group key={i}>
+            <Loudspeaker x={s.pos[0]} y={s.pos[1]} z={s.pos[2]} aim={aim} stand={s.kind !== 'delay'} />
+            {s.kind === 'delay' && <WallArm at={s.pos} plan={plan} />}
+          </group>
+        );
       })}
       {subs.map((p, i) => (
         <group key={i} position={[p[0], p[1] + rules.sub.h / 2, p[2]]}>
@@ -989,11 +1135,11 @@ function Coverage({ a }: { a: Analysis }) {
 
 // ---------------------------------------------------------------- cameras and the desk
 
-function CameraBody({ pos, target }: { pos: Vec3; target: Vec3 }) {
+function CameraBody({ pos, target, stand }: { pos: Vec3; target: Vec3; stand: boolean }) {
   const yaw = Math.atan2(target[0] - pos[0], target[2] - pos[2]);
   return (
     <group position={[pos[0], 0, pos[2]]}>
-      <Tripod height={pos[1] - 0.1} spread={0.4} />
+      {stand && <Tripod height={pos[1] - 0.1} spread={0.4} />}
       <group position={[0, pos[1], 0]} rotation={[0, yaw, 0]}>
         <mesh>
           <boxGeometry args={[0.18, 0.2, 0.34]} />
@@ -1223,21 +1369,74 @@ function Beam({ fixture }: { fixture: Fixture }) {
   );
 }
 
+// The glow an uplight throws on the drape or the wall behind it.
+function Washes({ plan, fixtures }: { plan: EventPlan; fixtures: Fixture[] }) {
+  const art = useDisposal(
+    useMemo(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 256;
+      const g = canvas.getContext('2d');
+      if (g) {
+        g.translate(32, 256);
+        g.scale(1, 8);
+        const glow = g.createRadialGradient(0, 0, 0, 0, 0, 32);
+        glow.addColorStop(0, 'rgba(255, 162, 77, 0.85)');
+        glow.addColorStop(0.55, 'rgba(255, 162, 77, 0.3)');
+        glow.addColorStop(1, 'rgba(255, 162, 77, 0)');
+        g.fillStyle = glow;
+        g.fillRect(-32, -32, 64, 32);
+      }
+      const t = new CanvasTexture(canvas);
+      t.colorSpace = SRGBColorSpace;
+      return t;
+    }, []),
+  );
+  const height = Math.min(plan.height - 0.1, 3.4);
+  return (
+    <>
+      {fixtures
+        .filter((f) => f.role === 'uplight')
+        .map((f, i) => {
+          const [x, , z] = f.pos;
+          const [tx, , tz] = f.target;
+          const side = Math.abs(tx - x) > Math.abs(tz - z);
+          return (
+            <mesh
+              key={i}
+              position={side ? [tx - Math.sign(x) * 0.015, height / 2, z] : [x, height / 2, tz + 0.015]}
+              rotation={[0, side ? -Math.sign(x) * (Math.PI / 2) : 0, 0]}
+              raycast={() => null}
+            >
+              <planeGeometry args={[1.1, height]} />
+              <meshBasicMaterial
+                map={art}
+                transparent
+                depthWrite={false}
+                blending={AdditiveBlending}
+                toneMapped={false}
+              />
+            </mesh>
+          );
+        })}
+    </>
+  );
+}
+
 function Lights({ plan, a }: { plan: EventPlan; a: Analysis }) {
   return (
     <>
       {a.trusses.map((t) => (
         <TrussRun key={t.id} truss={t} ceiling={plan.height} />
       ))}
-      {a.stands.map((s, i) => (
-        <group key={i} position={[s.x, 0, s.z]}>
-          <Tripod height={s.height} spread={0.6} />
-          <mesh position={[0, s.height, 0]}>
-            <boxGeometry args={[1.5, 0.05, 0.05]} />
-            <meshStandardMaterial color="#9aa3af" />
-          </mesh>
-        </group>
-      ))}
+      {a.fixtures.map((f, i) =>
+        f.on === 'ceiling' ? (
+          <Drop key={i} at={f.pos} to={plan.height} />
+        ) : f.on === 'wall' ? (
+          <WallArm key={i} at={f.pos} plan={plan} />
+        ) : null,
+      )}
+      <Washes plan={plan} fixtures={a.fixtures} />
       {a.fixtures.map((f, i) => (
         <Lamp key={i} fixture={f} />
       ))}
@@ -1254,12 +1453,14 @@ export default function EventScene({
   view,
   onReady,
   onDeskMove,
+  onThrow,
 }: {
   plan: EventPlan;
   analysis: Analysis;
   view: EventViewState;
   onReady: (capture: EventCapture) => void;
   onDeskMove: (x: number, z: number) => void;
+  onThrow: (metres: number) => void; // a ceiling-hung projector was moved: its distance from the screen
 }) {
   const { stage, screens, projectors, lectern, cameras } = analysis;
   const clip = useMemo(
@@ -1310,13 +1511,27 @@ export default function EventScene({
         {projectors.map((p) => {
           const screen = screens.find((s) => s.id === p.screen);
           if (!screen) return null;
-          const onStage = p.pos[2] < stage.frontZ && p.pos[2] > stage.backZ && Math.abs(p.pos[0]) < stage.width / 2;
-          return <ProjectorBody key={p.screen} projector={p} screen={screen} floor={onStage ? stage.height : 0} />;
+          const truss = analysis.trusses.find((t) => t.id === (p.spot === 'back' ? 'far' : 'front'));
+          const body = <ProjectorBody key={p.screen} projector={p} screen={screen} plan={plan} truss={truss} />;
+          if (p.spot !== 'ceiling') return body;
+          return (
+            <Slide
+              key={p.screen}
+              at={p.pos}
+              range={[screen.z + 1, plan.length / 2 - 0.4]}
+              onMove={(z) => onThrow(z - screen.z)}
+            >
+              {body}
+            </Slide>
+          );
         })}
         <Sound plan={plan} a={analysis} />
         {plan.coverage && <Coverage a={analysis} />}
         {cameras.map((c, i) => (
-          <CameraBody key={i} pos={c.pos} target={c.target} />
+          <group key={i}>
+            <CameraBody pos={c.pos} target={c.target} stand={c.where === 'back'} />
+            {c.where !== 'back' && <WallArm at={c.pos} plan={plan} />}
+          </group>
         ))}
         <Lights plan={plan} a={analysis} />
         <Audience plan={plan} a={analysis} />

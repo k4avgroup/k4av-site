@@ -17,7 +17,7 @@ export const metadata = {
 
 const how = [
   ['Set up the hall', 'Pick a ready-made event or set the size of the hall, the stage and the seating.'],
-  ['Add the technology', 'Screens and LED walls, loudspeakers, lights on stands or truss. See it in 3D.'],
+  ['Add the technology', 'Screens and LED walls, loudspeakers, lights on truss, ceiling or walls. See it in 3D.'],
   ['Download or send', 'Save the plan as a PDF, or send it to us for the equipment, crew and price.'],
 ] as const;
 

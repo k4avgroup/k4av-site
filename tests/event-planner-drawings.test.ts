@@ -34,7 +34,12 @@ const changes: Record<string, unknown>[] = [
   },
   { sound: 'array', trussHold: 'flown', frontOn: 'truss', back: 4, backOn: 'truss', movers: 6, mount: 'top' },
   { screen: 'projection', sides: 'led', projector: 'rear', cameras: 3 },
-  { screen: 'projection', sides: 'projection', projector: 'far', tech: true, techSpot: 'middle' },
+  { screen: 'projection', sides: 'projection', projector: 'back', far: 4, tech: true, techSpot: 'middle' },
+  { screen: 'projection', sides: 'projection', projector: 'cart', cameras: 3 },
+  { screen: 'projection', sides: 'projection', projector: 'floor' },
+  { screen: 'projection', projector: 'ceiling', frontOn: 'ceiling', back: 6, backOn: 'ceiling' },
+  { screen: 'projection', sides: 'projection', projector: 'truss', front: 0 },
+  { front: 10, frontOn: 'walls', far: 6, farOn: 'wall', cameras: 3, sound: 'array', delays: true, guests: null },
   { seating: 'classroom', techSpot: 'corner', panel: 'chairs', lectern: 'right' },
   { seating: 'cabaret', roundTable: 'r72', stage: false },
   { seating: 'standing', guests: null, panel: 'table', panelSeats: 8 },
@@ -108,11 +113,14 @@ test('the floor plan shows the hall, a chair for every seat and every light on t
     const rigging = get(all, 'ceiling');
     if (a.fixtures.length) assert.ok(count(rigging, 'light') >= a.fixtures.length, `${label} lights`);
     // each truss is named beside it or, in a narrow hall, in the key
+    const named = { front: 'front truss', back: 'upstage truss', far: 'rear truss' };
     for (const truss of a.trusses)
       assert.ok(
-        texts(rigging).join(' ').toLowerCase().includes(`${truss.id} truss`),
-        `${label} ${truss.id} truss is named`,
+        texts(rigging).join(' ').toLowerCase().includes(named[truss.id]),
+        `${label} ${named[truss.id]} is named`,
       );
+    // nothing on a drawing is a light on a stand
+    for (const d of all) assert.ok(!texts(d).some((x) => /light stand|\bLS\b/.test(x)), `${label} ${d.id}`);
   }
 });
 

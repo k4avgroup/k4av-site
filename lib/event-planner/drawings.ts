@@ -15,6 +15,7 @@ import {
 import {
   drapeHeight,
   drapeWidth,
+  drapeZ,
   formatLength,
   rearOpening,
   rules,
@@ -213,7 +214,7 @@ function stageOnPlan(v: Plan2D, plan: EventPlan, a: Analysis, style: 'stage' | '
   v.box(0, mid, stage.width, stage.depth, stage.on ? style : 'ref');
   if (plan.drape) {
     const w = drapeWidth(plan);
-    const z = Math.max(-plan.length / 2 + 0.08, stage.backZ - 0.3);
+    const z = drapeZ(plan, stage.backZ);
     const open = rearOpening(plan, a);
     // behind a rear-projection screen the drape stands open, or the projector could not see its screen
     if (open) {
@@ -235,6 +236,31 @@ function screenOnPlan(v: Plan2D, s: Analysis['screens'][number], style: Style = 
 }
 
 const speakerTag = { stand: 'SP', delay: 'DL', array: 'LA' } as const;
+
+// A projector's name goes below it on the page; on the truss at the back, clear of the wall right behind it.
+function projectorTag(v: ReturnType<typeof planView>, p: Analysis['projectors'][number]) {
+  const by = Math.max(5, 0.25 * v.s);
+  const [x, , z] = p.pos;
+  if (p.spot !== 'back') v.tag(x, z, 'PR', by + 10);
+  else if (v.turned) v.tagOut(x, z, 'PR', by + 4);
+  else v.tag(x, z, 'PR', -by - 3);
+}
+
+// The desk's name: written on it where it fits, otherwise above it, however the desk lies on the page.
+function deskName(v: ReturnType<typeof planView>, desk: NonNullable<Analysis['desk']>) {
+  const [across, down] = v.turned ? [desk.depth, desk.width] : [desk.width, desk.depth];
+  const box = textBox({ k: 'text', x: 0, y: 0, t: 'TECH DESK', s: 'small' });
+  const fits = box.x1 - box.x0 + 4 < across * v.s && box.y1 - box.y0 + 1 < down * v.s;
+  v.tag(desk.x, desk.z, 'TECH DESK', fits ? -(box.y0 + box.y1) / 2 : -Math.max(5, (down / 2) * v.s) - 5);
+}
+const projectorKey = {
+  cart: 'PR projector on a low cart',
+  floor: 'PR projector on the floor',
+  rear: 'PR projector behind the screen',
+  ceiling: 'PR projector under the ceiling',
+  truss: 'PR projector on the front truss',
+  back: 'PR projector on the rear truss',
+} as const;
 
 // The number of each column of people along the audience, front to back.
 const rowsOf = (chairs: { z: number }[]) =>
@@ -274,11 +300,15 @@ export function floorPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOption
   for (const sp of a.speakers) {
     const array = sp.kind === 'array';
     v.box(sp.pos[0], sp.pos[2], array ? rules.array.width : 0.5, array ? rules.array.depth : 0.45, 'speaker', 2, 9);
-    v.tag(sp.pos[0], sp.pos[2], speakerTag[sp.kind], -Math.max(5, 0.3 * s) - 4);
+    // on a plan lying on its side, the speakers by the stage are named on their outer side, away from the subwoofers
+    if (v.turned && sp.kind !== 'delay') v.tagOut(sp.pos[0], sp.pos[2], speakerTag[sp.kind], Math.max(5, 0.3 * s) + 6);
+    else v.tag(sp.pos[0], sp.pos[2], speakerTag[sp.kind], -Math.max(5, 0.3 * s) - 4);
   }
   if (a.subs.length) {
     const first = a.subs[0];
-    v.tag(first[0], first[2], 'SB', Math.max(4, 0.4 * s) + 10);
+    const by = Math.max(4, 0.4 * s);
+    // toward the audience: below it on the page, or beside it on a plan lying on its side
+    v.tag(first[0], first[2], 'SB', v.turned ? 3.5 : by + 10, v.turned ? by + 8 : 0);
   }
   if (a.monitors.length) v.tag(a.monitors[0][0], a.monitors[0][2], 'SM', -Math.max(3, 0.2 * s) - 4);
 
@@ -290,8 +320,9 @@ export function floorPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOption
     const sin = Math.sin(screen.rot);
     const edge = (u: number): [number, number] => [screen.x + u * cos, screen.z - u * sin];
     v.poly([[p.pos[0], p.pos[2]], edge(-screen.width / 2), edge(screen.width / 2)], 'fov');
+    if (p.spot === 'cart') v.box(p.pos[0], p.pos[2], rules.cart.width, rules.cart.depth, 'furniture', 1, 11);
     v.box(p.pos[0], p.pos[2], 0.45, 0.4, 'camera', 2, 9);
-    v.tag(p.pos[0], p.pos[2], 'PR', Math.max(5, 0.25 * s) + 10);
+    projectorTag(v, p);
   }
   a.cameras.forEach((c, i) => {
     v.box(c.pos[0], c.pos[2], 0.35, 0.35, 'camera', 2, 9);
@@ -304,10 +335,6 @@ export function floorPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOption
     const t = a.trusses.find((x) => x.towers.length) as Analysis['trusses'][number];
     v.tagOut(t.towers[0], t.z, 'T', Math.max(4, 0.25 * s) + 7);
   }
-  for (const st of a.stands) {
-    v.circle(st.x, st.z, 0.2, 'tower', 4);
-    v.tagAlong(st.x, st.z, 'LS', Math.max(4, 0.2 * s) + 10, st.at === 'far' ? -1 : 1);
-  }
 
   if (desk) {
     // operators sit behind the desk, facing the stage
@@ -317,8 +344,7 @@ export function floorPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOption
       v.circle(x, desk.z + 0.75, 0.22, 'person', 3);
     }
     v.box(desk.x, desk.z, desk.width, desk.depth, 'device', 2, 10);
-    // above the desk, however it lies on the page
-    v.tag(desk.x, desk.z, 'TECH DESK', -Math.max(5, ((v.turned ? desk.width : desk.depth) / 2) * s) - 5);
+    deskName(v, desk);
   }
 
   v.hallDims(unit);
@@ -347,10 +373,9 @@ export function floorPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOption
     kinds.has('delay') ? 'DL delay speaker' : '',
     a.subs.length ? 'SB subwoofers' : '',
     a.monitors.length ? 'SM stage monitors' : '',
-    a.projectors.length ? 'PR projector' : '',
+    a.projectors.length ? projectorKey[a.projectors[0].spot] : '',
     a.cameras.length ? 'C camera' : '',
     a.trusses.some((t) => t.towers.length) ? 'T truss tower' : '',
-    a.stands.length ? 'LS light stand' : '',
     a.lectern ? 'L lectern' : '',
     seating.chairs.length ? `${seating.chairs.length} chairs` : '',
     seating.tables.length && seating.tables[0].kind === 'round' ? `${seating.tables.length} round tables` : '',
@@ -410,14 +435,15 @@ export function riggingPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
     for (const x of t.towers) v.box(x, t.z, 0.45, 0.45, 'tower', 1, 9);
     if (t.flown) for (const x of [t.x0 + 0.2, t.x1 - 0.2]) v.circle(x, t.z, 0.16, 'tower', 4);
   }
-  for (const st of a.stands) {
-    v.circle(st.x, st.z, 0.2, 'tower', 4);
-    v.tagAlong(st.x, st.z, 'LS', Math.max(4, 0.2 * s) + 10, st.at === 'far' ? -1 : 1);
-  }
 
   const r = Math.max(0.17, 4.2 / s);
   for (const f of a.fixtures) {
     const [x, , z] = f.pos;
+    // an arm to the nearest side or back wall
+    if (f.on === 'wall') {
+      const toSide = W / 2 - Math.abs(x) < L / 2 - z;
+      v.line(x, z, toSide ? (Math.sign(x) * W) / 2 : x, toSide ? z : L / 2, 'truss');
+    }
     if (f.role === 'mover') {
       v.box(x, z, r * 2, r * 2, 'light', 1);
       v.circle(x, z, r * 0.45, 'light');
@@ -426,6 +452,12 @@ export function riggingPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
       v.circle(x, z, r, 'light');
       v.circle(x, z, r * 0.45, 'light');
     } else v.circle(x, z, r, 'light');
+    if (f.on === 'ceiling') v.circle(x, z, r * 0.35, 'tower', 2);
+  }
+  const hung = a.projectors.filter((p) => p.spot === 'ceiling' || p.spot === 'truss' || p.spot === 'back');
+  for (const p of hung) {
+    v.box(p.pos[0], p.pos[2], 0.45, 0.4, 'camera', 2, 9);
+    projectorTag(v, p);
   }
   for (const sp of a.speakers.filter((p): p is Extract<Speaker, { kind: 'array' }> => p.kind === 'array')) {
     v.box(sp.pos[0], sp.pos[2], rules.array.width, rules.array.depth, 'speaker', 2, 9);
@@ -433,8 +465,7 @@ export function riggingPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
   }
   if (desk) {
     v.box(desk.x, desk.z, desk.width, desk.depth, 'device', 2, 10);
-    // above the desk, however it lies on the page
-    v.tag(desk.x, desk.z, 'TECH DESK', -Math.max(5, ((v.turned ? desk.width : desk.depth) / 2) * s) - 5);
+    deskName(v, desk);
   }
 
   v.hallDims(unit);
@@ -452,19 +483,27 @@ export function riggingPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
   else v.dimAcross(-stage.width / 2, stage.width / 2, stage.backZ, 0, formatLength(stage.width, unit));
 
   // The writing of this plan goes where it stands free of lines, marks and other writing.
+  const marks = new Set<Style>(['device', 'camera', 'speaker', 'tower', 'light']);
   const free = (p: Label) => {
     const b = textBox(p);
     if (b.x0 < 2 || b.y0 < 2 || b.x1 > widthFor(v.width) - 2 || b.y1 > v.height + 20) return false;
     const wide = { ...b, x0: b.x0 - TAG_GAP, x1: b.x1 + TAG_GAP };
     if (g.prims.some((q) => q.k === 'text' && labelsClash(wide, textBox(q)))) return false;
-    return !labelsInTheWay({ prims: [...g.prims, p] }).includes(p);
+    const onMark = g.prims.some(
+      (q) =>
+        (q.k === 'rect' && marks.has(q.s) && labelsClash(b, { x0: q.x, x1: q.x + q.w, y0: q.y, y1: q.y + q.h })) ||
+        (q.k === 'circle' &&
+          marks.has(q.s) &&
+          labelsClash(b, { x0: q.x - q.r, x1: q.x + q.r, y0: q.y - q.r, y1: q.y + q.r })),
+    );
+    return !onMark && !labelsInTheWay({ prims: [...g.prims, p] }).includes(p);
   };
   const put = (p: Label) => g.text(p.x, p.y, p.t, p.s, p.a, p.rot);
 
   // the name and the height of each truss: beside it or past one of its ends; in a hall too tight for that, a tag
   // that the key explains
-  const trussName = { front: 'FRONT TRUSS', back: 'BACK TRUSS', far: 'FAR TRUSS' } as const;
-  const trussTag = { front: 'FT', back: 'BT', far: 'RT' } as const;
+  const trussName = { front: 'FRONT TRUSS', back: 'UPSTAGE TRUSS', far: 'REAR TRUSS' } as const;
+  const trussTag = { front: 'FT', back: 'UT', far: 'RT' } as const;
   const keyed: string[] = [];
   for (const t of a.trusses) {
     const long = `${trussName[t.id]}, ${formatLength(t.h - rules.truss / 2, unit)} up`;
@@ -524,9 +563,10 @@ export function riggingPlan(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
     roles.has('far') ? '◎ spot from the back of the hall' : '',
     roles.has('mover') ? '□ moving head' : '',
     roles.has('uplight') ? 'small □ uplight on the floor' : '',
-    a.stands.length ? 'LS light stand' : '',
     a.trusses.some((t) => t.towers.length) ? 'dark squares: truss towers' : '',
-    a.trusses.some((t) => t.flown) ? 'dark dots: rigging points' : '',
+    a.trusses.some((t) => t.flown) || a.fixtures.some((f) => f.on === 'ceiling') ? 'dark dots: hanging points' : '',
+    a.fixtures.some((f) => f.on === 'wall') ? 'short lines: wall brackets' : '',
+    hung.length ? projectorKey[hung[0].spot] : '',
     a.speakers.some((p) => p.kind === 'array') ? 'LA line array' : '',
     a.fixtures.some((f) => f.on === 'truss') ? `lights ${plan.mount === 'hung' ? 'under' : 'on top of'} the truss` : '',
     ...keyed,
@@ -624,15 +664,25 @@ export function frontElevation(plan: EventPlan, a: Analysis, opts: EventDrawingO
     if (shown.flown)
       for (const x of [shown.x0 + 0.2, shown.x1 - 0.2]) g.line(X(x), Y(H), X(x), Y(shown.h + T / 2), 'ref');
   }
-  for (const st of a.stands.filter((x) => x.at !== 'far')) {
-    g.line(X(st.x), Y(st.height), X(st.x), Y(0), 'ref');
-    g.line(X(st.x - 0.5), Y(st.height), X(st.x + 0.5), Y(st.height), 'truss');
-  }
   const seen = a.fixtures.filter(
     (f) =>
       f.role !== 'uplight' && f.role !== 'far' && (f.on !== 'truss' || !shown || Math.abs(f.pos[2] - shown.z) < 0.01),
   );
-  for (const f of seen) g.circle(X(f.pos[0]), Y(f.pos[1]), Math.max(3.4, 0.15 * s), 'light');
+  for (const f of seen) {
+    const [x, y] = f.pos;
+    if (f.on === 'ceiling') g.line(X(x), Y(H), X(x), Y(y), 'ref');
+    if (f.on === 'wall') g.line(X((Math.sign(x) * W) / 2), Y(y), X(x), Y(y), 'truss');
+    g.circle(X(x), Y(y), Math.max(3.4, 0.15 * s), 'light');
+  }
+  // the projectors in front of the audience: low on their carts or the floor, or up out of the way
+  const inView = a.projectors.filter((p) => p.spot !== 'rear' && p.spot !== 'back');
+  for (const p of inView) {
+    const [x, y] = p.pos;
+    if (p.spot === 'cart') box(x, 0, rules.cart.width, y - 0.1, 'furniture', 0, 5);
+    if (p.spot === 'ceiling') g.line(X(x), Y(H), X(x), Y(y), 'ref');
+    box(x, y - 0.1, 0.48, 0.2, 'camera', 2, 7);
+    g.text(X(x), Y(y + 0.1) - 4, 'PR', 'small');
+  }
 
   // sizes: the hall across the top and up the left; the stage and the screen on the right
   g.dim(X(-W / 2), Y(H), X(W / 2), Y(H), -26, formatLength(W, unit));
@@ -654,9 +704,10 @@ export function frontElevation(plan: EventPlan, a: Analysis, opts: EventDrawingO
     a.lectern ? 'L lectern' : '',
     a.speakers.some((p) => p.kind === 'array') ? 'LA line array' : '',
     a.speakers.some((p) => p.kind === 'stand') ? 'SP speaker on a stand' : '',
+    inView.length ? projectorKey[inView[0].spot] : '',
     a.fixtures.length ? 'yellow: lights' : '',
     plan.drape ? 'dashed: drape' : '',
-    front && back ? 'the back truss is behind the front one' : '',
+    front && back ? 'the upstage truss is behind the front one' : '',
   ];
   const width = ox + W * s + 112;
   const bottom = Y(0) + 62;
@@ -695,7 +746,7 @@ export function sideSection(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
   if (stage.on) box(mid, 0, stage.depth, stage.height, 'stage');
   const main = screens.find((x) => x.id === 'centre') ?? screens[0];
   if (plan.drape) {
-    const z = Math.max(-L / 2 + 0.08, stage.backZ - 0.3);
+    const z = drapeZ(plan, stage.backZ);
     const open = rearOpening(plan, a);
     const parts = open
       ? [
@@ -727,16 +778,12 @@ export function sideSection(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
   }
   if (main) box(main.z, main.y - main.height / 2, 0.08, main.height, 'display', 0, 4);
   if (projector) {
-    box(projector.pos[2], projector.pos[1] - 0.12, 0.4, 0.24, 'camera', 2, 8);
-    if (projector.on === 'stand' && projector.spot !== 'rear')
-      g.line(
-        X(projector.pos[2]),
-        Y(projector.pos[1] - 0.12),
-        X(projector.pos[2]),
-        Y(projector.pos[2] < stage.frontZ ? stage.height : 0),
-        'ref',
-      );
-    g.text(X(projector.pos[2]), Y(projector.pos[1] + 0.12) - 5, 'PR', 'small');
+    const [, y, z] = projector.pos;
+    if (projector.spot === 'cart') box(z, 0, rules.cart.depth, y - 0.12, 'furniture', 0, 6);
+    if (projector.spot === 'ceiling') g.line(X(z), Y(H), X(z), Y(y), 'ref');
+    if (projector.spot === 'rear') g.line(X(z), Y(y - 0.12), X(z), Y(projector.base), 'ref');
+    box(z, y - 0.12, 0.4, 0.24, 'camera', 2, 8);
+    g.text(X(z), Y(y + 0.12) - 5, 'PR', 'small');
   }
 
   if (a.panel) for (const seat of a.panel.seats.slice(0, 1)) box(seat.z, stage.height, 0.55, 0.85, 'chair', 3);
@@ -753,7 +800,8 @@ export function sideSection(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
       for (let i = 0; i < sp.boxes; i++) box(z, sp.bottom + i * h, rules.array.depth, h, 'speaker', 1, 4);
       g.text(X(z), Y(sp.top) - 5, 'LA', 'small');
     } else {
-      g.line(X(z), Y(sp.pos[1] - 0.35), X(z), Y(0), 'ref');
+      // a delay speaker is fixed to a wall
+      if (sp.kind !== 'delay') g.line(X(z), Y(sp.pos[1] - 0.35), X(z), Y(0), 'ref');
       box(z, sp.pos[1] - 0.35, 0.4, 0.7, 'speaker', 2, 6);
       g.text(X(z), Y(sp.pos[1] + 0.35) - 5, speakerTag[sp.kind], 'small');
     }
@@ -766,12 +814,13 @@ export function sideSection(plan: EventPlan, a: Analysis, opts: EventDrawingOpti
     if (t.flown) g.line(X(t.z), Y(H), X(t.z), Y(t.h), 'ref');
     box(t.z, t.h - T / 2, T, T, 'truss', 0, 8);
   }
-  for (const st of a.stands) g.line(X(st.z), Y(st.height), X(st.z), Y(0), 'tower');
   const lit = new Set<string>();
   for (const f of a.fixtures.filter((x) => x.role !== 'uplight' && x.on !== 'floor')) {
     const key = `${Math.round(f.pos[2] * 10)}:${Math.round(f.pos[1] * 10)}`;
     if (lit.has(key)) continue;
     lit.add(key);
+    if (f.on === 'ceiling') g.line(X(f.pos[2]), Y(H), X(f.pos[2]), Y(f.pos[1]), 'ref');
+    if (f.on === 'wall' && L / 2 - f.pos[2] < 0.5) g.line(X(L / 2), Y(f.pos[1]), X(f.pos[2]), Y(f.pos[1]), 'truss');
     g.circle(X(f.pos[2]), Y(f.pos[1]), Math.max(3.4, 0.15 * s), 'light');
   }
 

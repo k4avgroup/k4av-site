@@ -1,5 +1,13 @@
 // Random events for the tests: any combination of choices, with sizes also beyond what is allowed.
-import { normalizePlan, screenWidths, type EventPlan } from '../lib/event-planner/model.ts';
+import {
+  backMounts,
+  farMounts,
+  frontMounts,
+  normalizePlan,
+  projectorSpots,
+  screenWidths,
+  type EventPlan,
+} from '../lib/event-planner/model.ts';
 
 // A fixed series of "random" numbers, so a failure can be run again.
 export function series(seed: number) {
@@ -12,7 +20,7 @@ export function series(seed: number) {
 }
 
 export function anyPlan(r: () => number): EventPlan {
-  const pick = <T>(list: T[]) => list[Math.floor(r() * list.length)];
+  const pick = <T>(list: readonly T[]) => list[Math.floor(r() * list.length)];
   const between = (lo: number, hi: number) => lo + r() * (hi - lo);
   const whole = (lo: number, hi: number) => Math.floor(between(lo, hi + 1));
   const chance = () => r() < 0.5;
@@ -40,7 +48,8 @@ export function anyPlan(r: () => number): EventPlan {
     screenWidth: chance() ? null : pick(screenWidths.ft),
     sides: pick(['none', 'projection', 'led']),
     sideWidth: chance() ? null : pick(screenWidths.m),
-    projector: pick(['near', 'far', 'rear']),
+    projector: pick([...projectorSpots, 'near', 'far']),
+    projectorThrow: chance() ? null : between(-5, 60),
     cameras: whole(0, 3),
     sound: pick(['none', 'stands', 'array']),
     subs: whole(0, 8),
@@ -49,11 +58,11 @@ export function anyPlan(r: () => number): EventPlan {
     wireless: whole(0, 8),
     headsets: whole(0, 6),
     front: chance() ? 0 : whole(1, 24),
-    frontOn: pick(['stands', 'truss']),
+    frontOn: pick([...frontMounts, 'stands']),
     far: chance() ? 0 : whole(1, 12),
-    farOn: pick(['stands', 'truss']),
+    farOn: pick([...farMounts, 'stands']),
     back: chance() ? 0 : whole(1, 24),
-    backOn: pick(['stands', 'truss']),
+    backOn: pick([...backMounts, 'stands']),
     movers: chance() ? 0 : whole(1, 24),
     uplights: chance() ? 0 : whole(1, 40),
     mount: pick(['hung', 'top']),

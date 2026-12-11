@@ -13,9 +13,12 @@ import {
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const projectorPlace: Record<ProjectorSpot, string> = {
-  near: 'close to the screen',
-  far: 'at the back of the hall',
+  cart: 'on a low cart in front of the screen',
+  floor: 'on the floor, right under the screen',
   rear: 'behind the screen',
+  ceiling: 'hung from the ceiling',
+  truss: 'on the front truss',
+  back: 'on a truss at the back of the hall',
 };
 
 export function hallLine(plan: EventPlan): string {
@@ -70,8 +73,14 @@ export function clientList(plan: EventPlan, a: Analysis): ListLine[] {
       sides[0].kind === 'led' ? 'LED screens at the sides' : 'Screens at the sides',
       `${sides.length} × ${wide(sides[0].width)}`,
     );
-  if (a.projectors.length)
-    add(a.projectors.length === 1 ? 'Projector' : 'Projectors', projectorPlace[a.projectors[0].spot]);
+  if (a.projectors.length) {
+    const spot = a.projectors[0].spot;
+    const carts = spot === 'cart' && a.projectors.length > 1;
+    add(
+      a.projectors.length === 1 ? 'Projector' : 'Projectors',
+      carts ? 'on low carts in front of the screens' : projectorPlace[spot],
+    );
+  }
   if (a.cameras.length) add(a.cameras.length === 1 ? 'Camera' : 'Cameras', `${a.cameras.length}, live on the screens`);
 
   const array = a.speakers.some((s) => s.kind === 'array');
@@ -96,7 +105,7 @@ export function clientList(plan: EventPlan, a: Analysis): ListLine[] {
   if (stage.length) add('Stage lighting', stage.join(', '));
   if (by('uplight')) add('Uplighting', count(by('uplight'), 'light'));
   if (a.trusses.length) {
-    const names = { front: 'front', back: 'back', far: 'at the back of the hall' } as const;
+    const names = { front: 'in front', back: 'over the back of the stage', far: 'at the back of the hall' } as const;
     const where = a.trusses.map((t) => names[t.id]);
     const list = where.length > 1 ? `${where.slice(0, -1).join(', ')} and ${where[where.length - 1]}` : where[0];
     add('Truss', `${list}, ${a.trusses[0].flown ? 'hung from the ceiling' : 'on towers'}`);

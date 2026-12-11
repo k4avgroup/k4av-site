@@ -5,6 +5,7 @@ import {
   applyScenario,
   decodePlan,
   defaultPlan,
+  drapeZ,
   encodePlan,
   normalizePlan,
   rules,
@@ -73,6 +74,32 @@ function checks(plan: EventPlan, a: Analysis, where: string) {
   assert.equal(byRole('mover'), plan.movers, `${where}: moving heads`);
   assert.equal(byRole('uplight'), plan.uplights, `${where}: uplights`);
   for (const f of fixtures) assert.ok(inside(plan, ...f.pos, 0.5), `${where}: light inside the hall`);
+  // lights never stand among the guests: they are on truss, ceiling or walls, or sit low by the stage and the drape
+  for (const f of fixtures) {
+    const [x, y, z] = f.pos;
+    if (f.on === 'floor') {
+      const upstage = f.role === 'mover' && z <= stage.backZ + 0.35;
+      assert.ok(f.role === 'uplight' || upstage, `${where}: a ${f.role} light stands on the floor`);
+    }
+    if (f.on === 'wall')
+      assert.ok(Math.abs(x) >= plan.width / 2 - 0.2 || z >= plan.length / 2 - 0.2, `${where}: on a wall`);
+    if (f.on === 'ceiling' || f.on === 'wall')
+      assert.ok(y >= Math.min(2.2, plan.height - 0.5), `${where}: a ${f.role} light hangs too low`);
+  }
+  for (const s of speakers.filter((x) => x.kind === 'delay'))
+    assert.ok(Math.abs(s.pos[0]) >= plan.width / 2 - 0.3, `${where}: delay loudspeakers are on the side walls`);
+  for (const c of cameras)
+    if (c.where === 'back') assert.ok(c.pos[2] >= plan.length / 2 - 1, `${where}: the tripod camera is at the back`);
+    else assert.ok(Math.abs(c.pos[0]) >= plan.width / 2 - 0.25, `${where}: the other cameras are on the walls`);
+  // a projector in front of the guests stays low, or is up out of their way
+  for (const p of a.projectors) {
+    const [x, y, z] = p.pos;
+    assert.ok(inside(plan, x, y, z, 0.3), `${where}: projector inside`);
+    if (p.spot === 'cart') assert.ok(y < 1 && (z > stage.frontZ || Math.abs(x) > stage.width / 2), `${where}: cart`);
+    if (p.spot === 'floor') assert.ok(y <= p.base + 0.2, `${where}: on the floor`);
+    if (p.spot === 'ceiling') assert.ok(y >= plan.height - 0.4, `${where}: under the ceiling`);
+    if (p.spot === 'back') assert.ok(z >= plan.length / 2 - 0.6, `${where}: at the very back`);
+  }
   for (const s of speakers) assert.ok(inside(plan, ...s.pos, 0.3), `${where}: loudspeaker inside`);
   for (const s of subs) assert.ok(inside(plan, ...s, 0.3), `${where}: subwoofer inside`);
   for (const c of cameras) assert.ok(inside(plan, ...c.pos), `${where}: camera inside`);
@@ -163,6 +190,59 @@ test('the ready-made events are what they say', () => {
   assert.ok(show.a.seating.seated > 200 && show.a.subs.length === 6 && show.a.monitors.length === 4);
   // switching between them keeps the units
   assert.equal(applyScenario(normalizePlan({ ...base, unit: 'm' }), 'gala').unit, 'm');
+});
+
+test('a screen that a low ceiling pushes down behind a panel is pointed out', () => {
+  const low = (height: number) => analyze(normalizePlan({ ...applyScenario(base, 'panel'), height }));
+  const note = (a: ReturnType<typeof low>) => a.notes.some((n) => n.includes('people on the panel'));
+  assert.ok(note(low(3)), 'a 10 ft room leaves no space above the heads');
+  assert.ok(!note(low(4.9)), 'a 16 ft room does');
+});
+
+test('projectors at the back stay on a truss against the back wall wherever the desk goes', () => {
+  for (const techSpot of ['back', 'middle', 'corner'] as const) {
+    const plan = normalizePlan({ ...base, projector: 'back', techSpot, far: 2 });
+    const a = analyze(plan);
+    const rear = a.trusses.find((t) => t.id === 'far');
+    assert.ok(rear && Math.abs(rear.z - (plan.length / 2 - 0.5)) < 0.02, techSpot);
+    assert.ok(
+      a.projectors.every((p) => p.pos[2] === rear.z && p.pos[1] > 2),
+      techSpot,
+    );
+    assert.ok(a.fixtures.filter((f) => f.role === 'far').every((f) => f.on === 'truss' && f.pos[2] === rear.z));
+  }
+});
+
+test('uplights light the drape from in front of it and stay off the screen', () => {
+  const plan = normalizePlan({ ...base, uplights: 16, screen: 'projection', projector: 'rear' });
+  const a = analyze(plan);
+  const cloth = drapeZ(plan, a.stage.backZ);
+  const middle = a.screens.find((s) => s.id === 'centre');
+  const along = a.fixtures.filter((f) => f.role === 'uplight' && f.target[2] === cloth);
+  assert.ok(middle && along.length >= 6);
+  for (const f of along) {
+    assert.ok(f.pos[2] > cloth && f.pos[2] < cloth + 0.3, 'just in front of the cloth');
+    assert.ok(Math.abs(f.pos[0]) > middle.width / 2, 'beside the picture, not under it');
+  }
+});
+
+test('links made before the new mounts still open', () => {
+  const old = normalizePlan({ ...base, projector: 'near', frontOn: 'stands', farOn: 'stands', backOn: 'stands' });
+  assert.deepEqual([old.projector, old.frontOn, old.farOn, old.backOn], ['cart', 'truss', 'truss', 'truss']);
+  assert.equal(normalizePlan({ ...base, projector: 'far' }).projector, 'back');
+  const hung = normalizePlan({ ...base, projector: 'ceiling', projectorThrow: 7.5 });
+  assert.equal(decodePlan(encodePlan(hung))?.projectorThrow, 7.5);
+  assert.equal(analyze(hung).projectors[0].throw, 7.5);
+});
+
+test('a screen too high for the front row is pointed out to us', () => {
+  const steep = (changes: Partial<EventPlan>) =>
+    analyze(normalizePlan({ ...base, ...changes })).warnings.some((w) => w.includes('look up more than'));
+  assert.ok(!steep({}), 'the usual meeting is comfortable');
+  assert.ok(
+    steep({ height: 12, stageHeight: 1.5, stageDepth: 1, screen: 'led', screenWidth: 8 }),
+    'a big wall right above the first row is not',
+  );
 });
 
 test('nothing is added that was not asked for', () => {

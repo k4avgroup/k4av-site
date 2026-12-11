@@ -14,10 +14,19 @@ export type RoundTable = 'r60' | 'r72';
 export type Lectern = 'none' | 'left' | 'center' | 'right';
 export type Panel = 'none' | 'table' | 'chairs'; // a panel discussion: behind a table, or in armchairs
 export type Screen = 'none' | 'projection' | 'led';
-// Where the projectors stand: close to the screen, at the far end of the hall (long lens), or behind the screen.
-export type ProjectorSpot = 'near' | 'far' | 'rear';
+// How the projectors are set up: on a low cart in front of the screen, on the floor right under it (ultra-short throw),
+// behind the screen, hung from the ceiling, on the front truss, or on a truss against the back wall.
+export const projectorSpots = ['cart', 'floor', 'rear', 'ceiling', 'truss', 'back'] as const;
+export type ProjectorSpot = (typeof projectorSpots)[number];
 export type Sound = 'none' | 'stands' | 'array'; // loudspeakers on stands, or line arrays
-export type Support = 'stands' | 'truss';
+// Where lights are mounted. Only loudspeakers stand in the room on a stand, beside the stage: lights go on truss, hang
+// from the ceiling or are fixed to a wall, so that nothing stands in front of the audience.
+export const frontMounts = ['truss', 'ceiling', 'walls'] as const; // 'walls': on brackets on the side walls
+export const farMounts = ['truss', 'wall'] as const; // from the back of the hall: a truss, or the back wall
+export const backMounts = ['truss', 'ceiling'] as const; // over the back of the stage
+export type FrontMount = (typeof frontMounts)[number];
+export type FarMount = (typeof farMounts)[number];
+export type BackMount = (typeof backMounts)[number];
 export type Mount = 'hung' | 'top'; // fixtures hang under the truss or stand on top of it
 export type TrussHold = 'towers' | 'flown'; // ground-supported on towers, or hung from the venue's points
 export type TechSpot = 'back' | 'corner' | 'middle';
@@ -55,11 +64,11 @@ export type EventPlan = {
   wireless: number; // handheld microphones
   headsets: number; // headset or lapel microphones
   front: number; // lights in front of the stage
-  frontOn: Support;
+  frontOn: FrontMount;
   far: number; // lights at the far end of the hall, shining at the stage
-  farOn: Support;
+  farOn: FarMount;
   back: number; // lights behind the stage
-  backOn: Support;
+  backOn: BackMount;
   movers: number; // moving heads
   uplights: number;
   mount: Mount;
@@ -67,6 +76,7 @@ export type EventPlan = {
   trussHeight: number | null; // null: automatic
   beams: boolean; // view: show the light beams
   coverage: boolean; // view: show where the sound reaches
+  projectorThrow: number | null; // a ceiling-hung projector: how far from the screen; null: automatic
 };
 
 export const rules = {
@@ -91,8 +101,14 @@ export const rules = {
   ledPanel: 0.5,
   screenWidth: [2.4, 12],
   viewing: { centre: 6, side: 8 }, // the farthest guest sits at this many picture heights
-  throwNear: 1.2, // projector distance as a multiple of the picture width: close to the screen (less when there is no room)
+  // projector distances as multiples of the picture width
+  throwNear: 1.2, // from a low cart (less when there is no room)
+  throwCeiling: 1.5, // hung from the ceiling, until it is moved
+  throwFloor: 0.3, // on the floor, with an ultra-short-throw lens
   throwRear: 0.8, // behind the screen, with a short lens
+  cart: { width: 0.6, depth: 0.55, lens: 0.72 }, // a low projector cart: seated people look over it
+  screenClear: 1.22, // 4 ft: the bottom of a screen at least this high, so seated heads do not hide it
+  sightAngle: 30, // degrees: the top of a screen no higher than this above the eyes of the nearest guest
   array: { box: 0.3, width: 0.72, depth: 0.42, clear: 2.4 }, // lowest box above the heads
   sub: { w: 0.65, h: 0.55, d: 0.7 },
   delayFrom: 22, // an audience this deep gets delay loudspeakers
@@ -132,7 +148,7 @@ export const defaultPlan: EventPlan = {
   screenWidth: null,
   sides: 'none',
   sideWidth: null,
-  projector: 'near',
+  projector: 'cart',
   cameras: 0,
   sound: 'stands',
   subs: 0,
@@ -141,11 +157,11 @@ export const defaultPlan: EventPlan = {
   wireless: 2,
   headsets: 0,
   front: 4,
-  frontOn: 'stands',
+  frontOn: 'truss',
   far: 0,
-  farOn: 'stands',
+  farOn: 'truss',
   back: 0,
-  backOn: 'stands',
+  backOn: 'truss',
   movers: 0,
   uplights: 8,
   mount: 'hung',
@@ -153,6 +169,7 @@ export const defaultPlan: EventPlan = {
   trussHeight: null,
   beams: false,
   coverage: false,
+  projectorThrow: null,
 };
 
 // ---------------------------------------------------------------- clamping and repairing
@@ -215,7 +232,12 @@ export function normalizePlan(input: Partial<Record<keyof EventPlan, unknown>> =
     screenWidth: width(input.screenWidth),
     sides: oneOf(input.sides, ['none', 'projection', 'led'] as const, d.sides),
     sideWidth: width(input.sideWidth),
-    projector: oneOf(input.projector, ['near', 'far', 'rear'] as const, d.projector),
+    // older links say 'near' (now a low cart) and 'far' (now the truss at the back)
+    projector: oneOf(
+      input.projector === 'near' ? 'cart' : input.projector === 'far' ? 'back' : input.projector,
+      projectorSpots,
+      d.projector,
+    ),
     cameras: whole(input.cameras, 0, 3, d.cameras),
     sound: oneOf(input.sound, ['none', 'stands', 'array'] as const, d.sound),
     subs: nearest(input.subs, [0, 2, 4, 6, 8], d.subs),
@@ -224,11 +246,11 @@ export function normalizePlan(input: Partial<Record<keyof EventPlan, unknown>> =
     wireless: nearest(input.wireless, [0, 2, 4, 6, 8], d.wireless),
     headsets: nearest(input.headsets, [0, 2, 4, 6], d.headsets),
     front: whole(input.front, 0, 24, d.front),
-    frontOn: oneOf(input.frontOn, ['stands', 'truss'] as const, d.frontOn),
+    frontOn: oneOf(input.frontOn, frontMounts, d.frontOn),
     far: whole(input.far, 0, 12, d.far),
-    farOn: oneOf(input.farOn, ['stands', 'truss'] as const, d.farOn),
+    farOn: oneOf(input.farOn, farMounts, d.farOn),
     back: whole(input.back, 0, 24, d.back),
-    backOn: oneOf(input.backOn, ['stands', 'truss'] as const, d.backOn),
+    backOn: oneOf(input.backOn, backMounts, d.backOn),
     movers: whole(input.movers, 0, 24, d.movers),
     uplights: whole(input.uplights, 0, 40, d.uplights),
     mount: oneOf(input.mount, ['hung', 'top'] as const, d.mount),
@@ -239,6 +261,10 @@ export function normalizePlan(input: Partial<Record<keyof EventPlan, unknown>> =
         : null,
     beams: bool(input.beams, d.beams),
     coverage: bool(input.coverage, d.coverage),
+    projectorThrow:
+      typeof input.projectorThrow === 'number' && Number.isFinite(input.projectorThrow)
+        ? round2(clamp(input.projectorThrow, 1, rules.hall.length[1]))
+        : null,
   };
 }
 
@@ -263,10 +289,9 @@ export type Projector = {
   spot: ProjectorSpot;
   pos: Vec3;
   target: Vec3;
-  throw: number;
-  ratio: number; // throw divided by the picture width: what lens it needs
+  throw: number; // from the screen, along the floor
   lumens: string;
-  on: 'truss' | 'stand'; // hung under the front truss, or on its own stand or tower
+  base: number; // the floor under it: the stage's, or the hall's
 };
 export type Speaker =
   | { kind: 'stand' | 'delay'; pos: Vec3 }
@@ -280,10 +305,9 @@ export type TrussLine = {
   towers: number[]; // x of each tower; empty when the truss is flown
   flown: boolean;
 };
-export type LightStand = { x: number; z: number; height: number; at: 'front' | 'far' | 'back' };
 export type FixtureRole = 'front' | 'far' | 'back' | 'mover' | 'uplight';
-export type Fixture = { role: FixtureRole; pos: Vec3; target: Vec3; on: 'truss' | 'stand' | 'floor' };
-export type CameraSpot = { pos: Vec3; target: Vec3; where: 'desk' | 'side' | 'front' };
+export type Fixture = { role: FixtureRole; pos: Vec3; target: Vec3; on: 'truss' | 'ceiling' | 'wall' | 'floor' };
+export type CameraSpot = { pos: Vec3; target: Vec3; where: 'back' | 'right' | 'left' }; // a tripod, or a wall
 export type Desk = { x: number; z: number; width: number; depth: number; operators: number };
 export type Item = { group: ItemGroup; name: string; qty: number; note?: string };
 export type ItemGroup =
@@ -300,7 +324,6 @@ export type Analysis = {
   monitors: Vec3[];
   cameras: CameraSpot[];
   trusses: TrussLine[];
-  stands: LightStand[];
   fixtures: Fixture[];
   trim: number; // the height of the front and back truss
   desk: Desk | null;
@@ -379,7 +402,6 @@ export function analyze(plan: EventPlan): Analysis {
   // ---- the stage, and the free depth behind it
   let behind = plan.drape ? 0.5 : 0.35;
   if (plan.screen === 'led') behind = Math.max(behind, 1);
-  if (plan.back > 0 && plan.backOn === 'stands') behind = Math.max(behind, 1.1);
   if (plan.screen === 'projection' && plan.projector === 'rear') {
     const w = plan.screenWidth ?? Math.min(sw, recommended(L - 2, rules.viewing.centre));
     behind = Math.max(behind, rules.throwRear * w + 0.4);
@@ -412,7 +434,7 @@ export function analyze(plan: EventPlan): Analysis {
     };
   }
   const deskBlock: Rect[] = desk
-    ? [{ x0: desk.x - desk.width / 2 - 0.35, x1: desk.x + desk.width / 2 + 0.35, z0: desk.z - 0.7, z1: desk.z + 1.35 }]
+    ? [{ x0: desk.x - desk.width / 2 - 0.35, x1: desk.x + desk.width / 2 + 0.35, z0: desk.z - 1.05, z1: desk.z + 1.35 }]
     : [];
 
   // The farthest guest sizes the screens: where the chairs or tables will be, or the back of the hall without any.
@@ -437,27 +459,28 @@ export function analyze(plan: EventPlan): Analysis {
   // ---- truss height
   const frontTruss = plan.front > 0 && plan.frontOn === 'truss';
   const backTruss = plan.back > 0 && plan.backOn === 'truss';
-  const farTruss = plan.far > 0 && plan.farOn === 'truss';
   const wanted = plan.screenWidth ?? Math.min(sw, recommended(viewer, rules.viewing.centre));
   // high enough over the stage, and clear of the top of the screen behind it
-  const clear = plan.screen !== 'none' && backTruss ? sh + 0.8 + (wanted * 9) / 16 + 0.35 : 0;
+  const over = plan.panel === 'none' ? 0.8 : 1.1; // from the stage to the bottom of the screen
+  const clear = plan.screen !== 'none' && plan.back > 0 ? sh + over + (wanted * 9) / 16 + 0.35 : 0;
   const auto = Math.min(H - 0.4, Math.max(sh + 3.6, 4.5, Math.min(clear, 7)));
   const trim = round2(clamp(plan.trussHeight ?? auto, Math.min(2.4, H - 0.4), H - 0.3));
   if ((frontTruss || backTruss) && trim < sh + 2.6)
     notes.push(
-      `The ceiling is low for a truss over a stage of this height (truss at ${len(trim)}). A lower stage, or lights on stands, would work better.`,
+      `The ceiling is low for a truss over a stage of this height (truss at ${len(trim)}). A lower stage, or lights on the side walls, would work better.`,
     );
 
   // How far each truss reaches. The line arrays hang beyond its ends and the side screens beyond those, so that nothing
   // stands inside anything else.
   const span = round2(clamp(sw + 2.4, 4, W - 0.8));
   const trussHalf = frontTruss || backTruss ? span / 2 : 0;
-  const arrayX = Math.min(Math.max(sw / 2 + 0.6, frontTruss ? span / 2 + 0.55 : 0), halfW - 0.45);
+  const overStage = plan.front > 0 && plan.frontOn !== 'walls'; // lights that hang as wide as a truss
+  const arrayX = Math.min(Math.max(sw / 2 + 0.6, overStage ? span / 2 + 0.55 : 0), halfW - 0.45);
 
   // ---- screens
   const screens: ScreenSpec[] = [];
   if (plan.screen !== 'none') {
-    const top = Math.min(H - 0.35, backTruss ? trim - 0.35 : H - 0.35);
+    const top = Math.min(H - 0.35, plan.back > 0 ? trim - 0.35 : H - 0.35);
     const most = plan.screen === 'led' ? Math.min(sw + 1, W - 1) : Math.min(sw, W - 1);
     const size = screenSize(
       plan.screen,
@@ -480,6 +503,15 @@ export function analyze(plan: EventPlan): Analysis {
         rot: 0,
         panels: size.panels,
       });
+      const bottom = size.y - size.h / 2;
+      if (plan.panel !== 'none' && bottom < sh + 1)
+        notes.push(
+          `Under this ceiling the screen hangs low, so the people on the panel cover its lower part.${plan.stage ? ' A lower stage would help.' : ''}`,
+        );
+      else if (plan.seating !== 'none' && bottom < rules.screenClear)
+        notes.push(
+          `Under this ceiling the bottom of the screen is below ${len(rules.screenClear)}, so guests further back see it between heads.`,
+        );
     } else notes.push('There is no room for a screen above this stage under this ceiling.');
   }
   if (plan.sides !== 'none') {
@@ -558,7 +590,7 @@ export function analyze(plan: EventPlan): Analysis {
   if (soundOn && plan.delays && deep > rules.delayFrom) {
     const z = round2(frontZ + deep * 0.6);
     for (const side of [-1, 1])
-      speakers.push({ kind: 'delay', pos: [round2(side * (halfW - 0.6)), Math.min(3, H - 0.3), z] });
+      speakers.push({ kind: 'delay', pos: [round2(side * (halfW - 0.25)), round2(Math.min(3.2, H - 0.4)), z] });
   }
 
   const subs: Vec3[] = [];
@@ -606,47 +638,57 @@ export function analyze(plan: EventPlan): Analysis {
     };
   }
 
-  // ---- cameras
-  const cameras: CameraSpot[] = [];
-  const aim: Vec3 = lectern ? [lectern.x, sh + 1.4, lectern.z] : [0, sh + 1.4, round2(frontZ - sd / 2)];
-  if (plan.cameras >= 1) {
-    const x = desk ? clamp(desk.x + desk.width / 2 + 0.75, -halfW + 0.5, halfW - 0.5) : Math.min(1.2, halfW - 0.5);
-    cameras.push({ where: 'desk', pos: [round2(x), 1.8, round2(desk ? desk.z : halfL - 1.2)], target: aim });
-  }
-  if (plan.cameras >= 2)
-    cameras.push({
-      where: 'side',
-      pos: [round2(halfW - 0.75), 1.8, round2(Math.min(frontZ + 3.4, halfL - 1))],
-      target: aim,
-    });
-  if (plan.cameras >= 3)
-    cameras.push({
-      where: 'front',
-      pos: [round2(-Math.min(sw / 2 - 0.2, halfW - 1)), 1.5, round2(frontZ + 1.5)],
-      target: aim,
-    });
-
-  // ---- truss, stands and lights
+  // ---- truss and lights
   const talentZ = frontZ - Math.min(1.2, sd * 0.4);
   const talentY = sh + 1.6;
   const frontZl = round2(clamp(talentZ + (trim - talentY), frontZ + 1.2, halfL - 1.5));
   const farSpan = round2(clamp(Math.max(sw, 6), 4, W - 0.8));
   const flown = plan.trussHold === 'flown';
-  const truss = (id: TrussLine['id'], z: number, s: number, h: number): TrussLine => ({
+  const truss = (id: TrussLine['id'], z: number, s: number, h: number, hung = flown): TrussLine => ({
     id,
     x0: round2(-s / 2),
     x1: round2(s / 2),
     z: round2(z),
     h: round2(h),
-    towers: flown ? [] : [round2(-s / 2), round2(s / 2)],
-    flown,
+    towers: hung ? [] : [round2(-s / 2), round2(s / 2)],
+    flown: hung,
   });
+  const fabric = screens.filter((s) => s.kind === 'projection');
+  // Projectors on a truss: the front one reaches to the side screens, the other stands against the back wall, where the
+  // lights from the back of the hall hang with them.
+  const onFront = plan.projector === 'truss' && fabric.length > 0;
+  const onBack = plan.projector === 'back' && fabric.length > 0;
+  const farTruss = plan.far > 0 && (plan.farOn === 'truss' || onBack);
+  let frontHalf = span / 2;
+  let frontFlown = flown;
+  if (onFront) {
+    frontHalf = Math.max(frontHalf, ...fabric.map((s) => Math.abs(s.x) + 0.3));
+    const outer = Math.max(0, ...fabric.filter((s) => s.id !== 'centre').map((s) => Math.abs(s.x) + s.width / 2));
+    if (outer > 0 && !flown) {
+      if (outer + 0.35 <= halfW - 0.45) frontHalf = Math.max(frontHalf, outer + 0.35);
+      else {
+        frontFlown = true; // towers beside these screens would stand in front of the picture
+        warnings.push(
+          'The front truss hangs from the venue’s points, because towers would stand in front of the side screens.',
+        );
+      }
+    }
+    frontHalf = Math.min(frontHalf, halfW - 0.4);
+  }
+  // a truss that only carries projectors stands a step behind the front lights, so neither is in the other’s way
+  const frontLineZ = frontTruss ? frontZl : Math.min(frontZl + (plan.front > 0 ? 1.2 : 0), halfL - 1.5);
   const trusses: TrussLine[] = [];
-  if (frontTruss) trusses.push(truss('front', frontZl, span, trim));
+  if (frontTruss || onFront) trusses.push(truss('front', frontLineZ, round2(frontHalf * 2), trim, frontFlown));
   if (backTruss) trusses.push(truss('back', backZ + 0.35, span, trim));
-  if (farTruss) trusses.push(truss('far', halfL - 0.7, farSpan, Math.min(trim, H - 0.4)));
+  if (farTruss || onBack) trusses.push(truss('far', halfL - 0.5, farSpan, Math.min(trim, H - 0.4)));
+  // where the projectors hang on each truss
+  const farHalf = farSpan / 2 - 0.3;
+  const hungAt: Record<TrussLine['id'], number[]> = {
+    front: onFront ? fabric.map((s) => s.x) : [],
+    back: [],
+    far: onBack ? fabric.map((s) => round2(clamp(s.x * 0.35, -farHalf, farHalf))) : [],
+  };
 
-  const stands: LightStand[] = [];
   const fixtures: Fixture[] = [];
   const hangAt = (t: TrussLine) => round2(t.h + (plan.mount === 'hung' ? -0.34 : 0.34));
   // Where each light looks: the front and far ones at whoever stands downstage, the back ones down onto their
@@ -680,7 +722,9 @@ export function analyze(plan: EventPlan): Analysis {
     const roles = onTruss[t.id];
     spread(roles.length, t.x1 - t.x0 - 0.3).forEach((x, i) => {
       const role = roles[i];
-      fixtures.push({ role, pos: [x, hangAt(t), t.z], target: lookAt(role, x), on: 'truss' });
+      // a light that would hang where a projector does moves over
+      const at = round2(hungAt[t.id].reduce((v, p) => (Math.abs(v - p) < 0.45 ? p + (v < p ? -0.45 : 0.45) : v), x));
+      fixtures.push({ role, pos: [at, hangAt(t), t.z], target: lookAt(role, at), on: 'truss' });
     });
   }
   if (!moversOn && plan.movers > 0) {
@@ -694,57 +738,55 @@ export function analyze(plan: EventPlan): Analysis {
       }),
     );
   }
-  // lights on stands: T-bars on a tripod, up to four lights each
-  const onStands = (role: 'front' | 'far' | 'back', count: number, x: number, z: number, height: number) => {
-    if (!count) return;
-    const pairs = Math.ceil(count / 8);
-    const places: number[] = [];
-    for (let p = 0; p < pairs; p++) {
-      const dx = Math.max(0.3, x - p * 1.9);
-      places.push(-dx, dx);
+  // Lights off the truss hang from the ceiling or are fixed to a wall.
+  const mounted = (role: FixtureRole, pos: Vec3, on: 'ceiling' | 'wall', target = lookAt(role, pos[0])) =>
+    fixtures.push({ role, pos, target, on });
+  if (plan.frontOn === 'ceiling')
+    spread(plan.front, span).forEach((x) => mounted('front', [x, trim, frontZl], 'ceiling'));
+  if (plan.frontOn === 'walls')
+    for (let i = 0; i < plan.front; i++) {
+      // on both side walls in turn, each a little further from the stage than the last
+      const side = i % 2 === 0 ? -1 : 1;
+      mounted(
+        'front',
+        [
+          round2(side * (halfW - 0.15)),
+          round2(clamp(trim, sh + 2.6, H - 0.3)),
+          round2(Math.min(halfL - 0.3, frontZl + Math.floor(i / 2) * 0.7)),
+        ],
+        'wall',
+        [round2(side * sw * 0.2), round2(talentY), round2(talentZ)],
+      );
     }
-    const used = count === 1 ? places.slice(0, 1) : places;
-    const per = used.map((_, i) => Math.floor(count / used.length) + (i < count % used.length ? 1 : 0));
-    used.forEach((sx, i) => {
-      if (!per[i]) return;
-      const at = round2(clamp(sx, -halfW + 0.5, halfW - 0.5));
-      stands.push({ x: at, z: round2(z), height: round2(height), at: role });
-      spread(per[i], per[i] * 0.4).forEach((o) => {
-        const pos: Vec3 = [round2(at + o), round2(height + 0.14), round2(z)];
-        fixtures.push({ role, pos, target: lookAt(role, at * 0.5 + o), on: 'stand' });
-      });
-    });
-  };
-  if (!frontTruss)
-    onStands(
-      'front',
-      plan.front,
-      Math.min(sw / 2 + 1.4, halfW - 0.5),
-      frontZl,
-      clamp(talentY + 1.8, 2.8, Math.min(4.2, H - 0.3)),
-    );
   if (!farTruss)
-    onStands('far', plan.far, Math.min(Math.max(sw / 2, 3), halfW - 0.6), halfL - 0.7, Math.min(3.6, H - 0.3));
-  if (!backTruss)
-    onStands(
-      'back',
-      plan.back,
-      sw * 0.375,
-      Math.max(-halfL + 0.4, backZ - 0.55),
-      clamp(sh + 3, 2.6, Math.min(4.5, H - 0.3)),
+    spread(plan.far, Math.min(W - 1, Math.max(sw, 6))).forEach((x) =>
+      mounted('far', [x, round2(Math.min(3.8, H - 0.3)), round2(halfL - 0.15)], 'wall'),
     );
+  if (!backTruss) spread(plan.back, span).forEach((x) => mounted('back', [x, trim, round2(backZ + 0.35)], 'ceiling'));
+  const middle = screens.find((s) => s.id === 'centre');
   if (plan.uplights > 0) {
-    // along the wall behind the stage first, then down the side walls
-    const atBack = plan.uplights <= 4 ? plan.uplights : Math.ceil(plan.uplights / 2);
+    // Along the drape behind the stage first: in front of it and clear of the screen, so they light the cloth and not
+    // the picture. The rest go down the side walls.
+    const cloth = plan.drape ? drapeZ(plan, backZ) : -halfL + 0.05;
+    const reach = (plan.drape ? drapeWidth(plan) : Math.min(W - 0.4, sw + 4)) / 2 - 0.15;
+    const keep = middle ? middle.width / 2 + 0.3 : 0;
+    const wanted = plan.uplights <= 4 ? plan.uplights : Math.ceil(plan.uplights / 2);
+    const fit = (length: number) => (length > 0 ? Math.floor(length / 0.35) + 1 : 0);
+    const atBack = Math.min(wanted, keep ? 2 * fit(reach - keep) : fit(2 * reach));
     const sides = plan.uplights - atBack;
-    spread(atBack, Math.min(W - 1, sw + 2)).forEach((x) =>
+    const between = (n: number, from: number, to: number) =>
+      Array.from({ length: n }, (_, i) => round2(from + ((to - from) * (i + 0.5)) / n));
+    const left = Math.ceil(atBack / 2);
+    const xs = keep
+      ? [...between(left, -reach, -keep), ...between(atBack - left, keep, reach)]
+      : spread(atBack, 2 * reach);
+    for (const x of xs)
       fixtures.push({
         role: 'uplight',
-        pos: [x, 0.14, round2(-halfL + 0.2)],
-        target: [x, Math.min(H, 3.6), round2(-halfL + 0.05)],
+        pos: [x, 0.14, round2(cloth + 0.15)],
+        target: [x, Math.min(H, 3.6), round2(cloth)],
         on: 'floor',
-      }),
-    );
+      });
     for (let i = 0; i < sides; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const rows = Math.ceil(sides / 2);
@@ -758,53 +800,107 @@ export function analyze(plan: EventPlan): Analysis {
     }
   }
 
+  // ---- cameras
+  const cameras: CameraSpot[] = [];
+  const aim: Vec3 = lectern ? [lectern.x, sh + 1.4, lectern.z] : [0, sh + 1.4, round2(frontZ - sd / 2)];
+  // one on a tripod at the very back of the hall, clear of the desk and the truss towers; the others on brackets on
+  // the side walls
+  if (plan.cameras >= 1) {
+    const z = round2(halfL - 0.8);
+    const towers = trusses.flatMap((t) => (Math.abs(t.z - z) < 1 ? t.towers : []));
+    const free = (x: number) =>
+      Math.abs(x) <= halfW - 0.45 &&
+      towers.every((t) => Math.abs(t - x) > 0.8) &&
+      !(desk && Math.abs(desk.z - z) < 1.6 && Math.abs(desk.x - x) < desk.width / 2 + 0.55);
+    const beside = desk ? [desk.x + desk.width / 2 + 0.7, desk.x - desk.width / 2 - 0.7] : [];
+    const x = [2.7, -2.7, 1.8, -1.8, ...beside, halfW - 0.5, 0.5 - halfW, 0].find(free) ?? halfW - 0.5;
+    cameras.push({ where: 'back', pos: [round2(x), 1.8, z], target: aim });
+  }
+  for (const side of [1, -1].slice(0, Math.max(0, plan.cameras - 1)))
+    cameras.push({
+      where: side > 0 ? 'right' : 'left',
+      pos: [round2(side * (halfW - 0.2)), round2(Math.min(2.8, H - 0.3)), round2(Math.min(frontZ + 3.4, halfL - 1))],
+      target: aim,
+    });
+
   // ---- projectors
   const projectors: Projector[] = [];
   const frontLine = trusses.find((t) => t.id === 'front');
-  for (const s of screens) {
-    if (s.kind !== 'projection') continue;
+  const farLine = trusses.find((t) => t.id === 'far');
+  fabric.forEach((s, i) => {
     let pos: Vec3;
-    let on: Projector['on'] = 'stand';
+    let base = 0;
     if (plan.projector === 'rear') {
       pos = [s.x, s.y, round2(Math.max(-halfL + 0.25, s.z - rules.throwRear * s.width))];
-    } else if (plan.projector === 'near') {
-      // under the front truss when it reaches the screen, else on a stand; never farther out than just off the stage
-      const under = frontLine && Math.abs(s.x) <= frontLine.x1;
-      const z = under ? frontLine.z : Math.min(s.z + rules.throwNear * s.width, frontZ + 1.4, halfL - 1);
-      const y = under ? trim - 0.35 : clamp(s.y, 1.8, H - 0.4);
-      if (under) on = 'truss';
-      pos = [s.x, round2(y), round2(Math.max(z, s.z + 1.5))];
+    } else if (plan.projector === 'floor') {
+      // on the floor, or on the stage, right under the screen
+      let z = s.z + clamp(rules.throwFloor * s.width, 0.5, 2.5);
+      if (Math.abs(s.x) < sw / 2) z = Math.min(z, Math.max(s.z + 0.4, frontZ - 0.25));
+      base = plan.stage && Math.abs(s.x) < sw / 2 && z < frontZ ? sh : 0;
+      pos = [s.x, round2(base + 0.12), round2(z)];
+    } else if (plan.projector === 'ceiling') {
+      const z = s.z + (plan.projectorThrow ?? rules.throwCeiling * s.width);
+      pos = [s.x, round2(H - 0.35), round2(clamp(z, s.z + 1, halfL - 0.4))];
+    } else if (plan.projector === 'truss' && frontLine) {
+      pos = [s.x, round2(frontLine.h - 0.35), frontLine.z];
+    } else if (plan.projector === 'back' && farLine) {
+      pos = [hungAt.far[i], round2(farLine.h - 0.35), farLine.z];
     } else {
-      const z = Math.max(desk && desk.z > 0 ? desk.z - 0.9 : halfL - 1, s.z + 3);
-      pos = [round2(s.x * 0.35), round2(clamp(Math.max(2.8, s.y), 2, H - 0.4)), round2(z)];
+      // a low cart in front of the screen: seated guests look over it, and it stands off the stage
+      let z = Math.max(Math.min(s.z + rules.throwNear * s.width, frontZ + 1.4), s.z + 1.5);
+      if (Math.abs(s.x) < sw / 2 + 0.45) z = Math.max(z, frontZ + 0.6);
+      pos = [s.x, rules.cart.lens, round2(Math.min(z, halfL - 0.4))];
     }
-    const distance = Math.hypot(pos[0] - s.x, pos[2] - s.z);
     projectors.push({
       screen: s.id,
       spot: plan.projector,
       pos,
       target: [s.x, s.y, s.z],
-      throw: round2(distance),
-      ratio: round2(distance / s.width),
+      throw: round2(Math.hypot(pos[0] - s.x, pos[2] - s.z)),
       lumens: lumensFor(s.width),
-      on,
+      base,
     });
-    if (plan.projector === 'rear' && distance < 0.6 * s.width)
+  });
+  if (plan.projector === 'rear') {
+    const short = projectors.findIndex((p, i) => p.throw < 0.6 * fabric[i].width);
+    if (short >= 0)
       notes.push(
-        `Rear projection needs about ${len(rules.throwRear * s.width)} behind the screen. A shorter hall would be better served by front projection or an LED wall.`,
+        `Rear projection needs about ${len(rules.throwRear * fabric[short].width)} behind the screen. A shorter hall would be better served by front projection or an LED wall.`,
       );
+    if (crampedBehind && fabric.some((s) => s.id === 'centre'))
+      warnings.push('Rear projection: confirm the depth behind the stage on site.');
   }
-  if (plan.projector === 'rear' && crampedBehind && screens.some((s) => s.id === 'centre' && s.kind === 'projection'))
-    warnings.push('Rear projection: confirm the depth behind the stage on site.');
+  // whoever sits or stands on the stage between a projector and its screen throws a shadow on the picture
+  const people = [
+    ...(panel?.seats.map((c) => ({ x: c.x, z: c.z, top: sh + 1.3 })) ?? []),
+    ...(lectern ? [{ x: lectern.x, z: lectern.z - 0.4, top: sh + 1.75 }] : []),
+  ];
+  const shaded = projectors.some((p, i) => {
+    const s = fabric[i];
+    const low = s.y - s.height / 2;
+    return people.some((q) => {
+      const t = (q.z - s.z) / (p.pos[2] - s.z); // 0 at the screen, 1 at the projector
+      if (!(t > 0 && t < 1)) return false;
+      const across = s.x + (p.pos[0] - s.x) * t;
+      return Math.abs(q.x - across) < (s.width / 2) * (1 - t) + 0.25 && q.top > low + (p.pos[1] - low) * t;
+    });
+  });
+  if (shaded)
+    notes.push(
+      `People on stage are in the projector’s light, so they would cast shadows on the screen. ${
+        plan.projector === 'cart' || plan.projector === 'floor'
+          ? 'A projector under the ceiling, rear projection or screens at the sides would avoid that.'
+          : 'Rear projection, an LED wall or screens at the sides would avoid that.'
+      }`,
+    );
 
   // ---- chairs and tables, clear of everything that stands on the floor
   const blocked: Rect[] = [...deskBlock];
   const block = (x: number, z: number, w: number, d: number) => blocked.push(rectAt(x, z, w, d));
-  for (const s of stands) block(s.x, s.z, 1.1, 1.1);
   for (const t of trusses) for (const x of t.towers) block(x, t.z, 1.1, 1.1);
-  for (const s of speakers) block(s.pos[0], s.pos[2], 1, 1);
-  for (const c of cameras) block(c.pos[0], c.pos[2], 1, 1);
-  for (const p of projectors) if (p.on === 'stand' && p.pos[2] > frontZ) block(p.pos[0], p.pos[2], 1, 1);
+  for (const s of speakers) if (s.kind !== 'delay') block(s.pos[0], s.pos[2], 1, 1);
+  for (const c of cameras) if (c.where === 'back') block(c.pos[0], c.pos[2], 1, 1);
+  for (const p of projectors) if (p.spot === 'cart' || p.spot === 'floor') block(p.pos[0], p.pos[2], 0.9, 0.9);
 
   const seating = seat(plan, { frontZ, depth, blocked });
   const wished = plan.guests;
@@ -829,7 +925,6 @@ export function analyze(plan: EventPlan): Analysis {
     monitors,
     cameras,
     trusses,
-    stands,
     fixtures,
     trim,
     desk,
@@ -1032,22 +1127,23 @@ function equipment(plan: EventPlan, a: Analysis): Item[] {
       1,
       `${len(s.width)} × ${len(s.height)}${plan.projector === 'rear' ? ', rear-projection fabric' : ''}`,
     );
+  const placed: Record<ProjectorSpot, string> = {
+    cart: 'on a low cart',
+    floor: 'ultra-short throw, on the floor',
+    rear: 'behind the screen',
+    ceiling: 'hung from the ceiling',
+    truss: 'on the front truss',
+    back: 'on the truss at the back of the hall',
+  };
   for (const p of projectors)
-    add(
-      'Video',
-      `Projector, ${p.screen} screen`,
-      1,
-      `${p.lumens} lumens, lens for ${len(p.throw)} (throw ratio ${p.ratio}), ${
-        p.spot === 'rear'
-          ? 'behind the screen'
-          : p.spot === 'far'
-            ? 'from the back of the hall'
-            : p.on === 'truss'
-              ? 'on the front truss'
-              : 'on a stand near the screen'
-      }`,
-    );
-  add('Video', 'Camera with tripod', a.cameras.length);
+    add('Video', `Projector, ${p.screen} screen`, 1, `${p.lumens} lumens, ${len(p.throw)} from it, ${placed[p.spot]}`);
+  const mounted = (...spots: ProjectorSpot[]) => projectors.filter((p) => spots.includes(p.spot)).length;
+  add('Video', 'Low projector cart', mounted('cart'));
+  add('Video', 'Projector stand', mounted('rear'), 'behind the screen');
+  add('Video', 'Projector ceiling mount', mounted('ceiling'), 'on the venue’s structure');
+  add('Video', 'Projector truss mount', mounted('truss', 'back'));
+  add('Video', 'Camera with tripod', a.cameras.filter((c) => c.where === 'back').length, 'at the back of the hall');
+  add('Video', 'Camera on a wall bracket', a.cameras.filter((c) => c.where !== 'back').length, 'remote controlled');
   add('Video', 'Video switcher', screens.length > 0 || a.cameras.length > 0 ? 1 : 0, 'with presentation inputs');
   add('Video', 'Presentation computer', screens.length ? 2 : 0, 'one in use, one spare');
   add('Video', 'Confidence monitor', screens.length && (a.lectern || a.panel) ? 1 : 0, 'at the front of the stage');
@@ -1066,7 +1162,7 @@ function equipment(plan: EventPlan, a: Analysis): Item[] {
   add('Audio', 'Subwoofer', a.subs.length);
   add(
     'Audio',
-    'Delay loudspeaker on stand',
+    'Delay loudspeaker on the side walls',
     speakers.filter((s) => s.kind === 'delay').length,
     'time-aligned with the main system',
   );
@@ -1084,18 +1180,23 @@ function equipment(plan: EventPlan, a: Analysis): Item[] {
   }
 
   const by = (role: FixtureRole) => a.fixtures.filter((f) => f.role === role).length;
-  add('Lighting', 'LED wash light, front', by('front'), plan.frontOn === 'truss' ? 'on the front truss' : 'on stands');
+  const frontHung = {
+    truss: 'on the front truss',
+    ceiling: 'hung from the ceiling',
+    walls: 'on brackets on the side walls',
+  };
+  add('Lighting', 'LED wash light, front', by('front'), frontHung[plan.frontOn]);
   add(
     'Lighting',
     'Profile spot, from the back of the hall',
     by('far'),
-    plan.farOn === 'truss' ? 'on the far truss' : 'on stands',
+    a.fixtures.some((f) => f.role === 'far' && f.on === 'truss') ? 'on the truss at the back' : 'on the back wall',
   );
   add(
     'Lighting',
     'LED back light',
     by('back'),
-    plan.backOn === 'truss' ? 'on the back truss' : 'on stands behind the stage',
+    plan.backOn === 'truss' ? 'on the upstage truss' : 'hung from the ceiling over the stage',
   );
   add(
     'Lighting',
@@ -1104,14 +1205,14 @@ function equipment(plan: EventPlan, a: Analysis): Item[] {
     a.fixtures.some((f) => f.role === 'mover' && f.on === 'floor') ? 'on the floor of the stage' : 'on the truss',
   );
   add('Lighting', 'LED uplight', by('uplight'), 'battery or cabled');
-  add('Lighting', 'Light stand with T-bar', a.stands.length);
   add('Lighting', 'Lighting console', a.fixtures.length ? 1 : 0, 'with DMX distribution');
 
+  const trussFor = { front: 'front', back: 'upstage', far: 'rear' } as const;
   for (const t of a.trusses) {
     const span = t.x1 - t.x0;
     add(
       'Truss and rigging',
-      `Box truss, 12 in (290 mm), ${t.id}`,
+      `Box truss, 12 in (290 mm), ${trussFor[t.id]}`,
       Math.ceil((span - 0.05) / (plan.unit === 'ft' ? 3.048 : 3)),
       `${len(span)} span in ${plan.unit === 'ft' ? '10 ft' : '3 m'} sections, bottom at ${len(t.h - rules.truss / 2)}`,
     );
@@ -1120,6 +1221,7 @@ function equipment(plan: EventPlan, a: Analysis): Item[] {
   add('Truss and rigging', 'Truss tower with base plate', towers, 'with ballast as the manufacturer asks');
   const points = a.trusses.filter((t) => t.flown).length * 2 + arrays.filter((s) => s.flown).length;
   add('Truss and rigging', 'Rigging point with chain hoist', points, 'on the venue’s structure');
+  add('Truss and rigging', 'Fixture clamp with safety cable', a.fixtures.filter((f) => f.on !== 'floor').length);
 
   const departments =
     Number(plan.sound !== 'none') + Number(screens.length > 0 || a.cameras.length > 0) + Number(a.fixtures.length > 0);
@@ -1148,7 +1250,8 @@ function equipment(plan: EventPlan, a: Analysis): Item[] {
   return items;
 }
 
-// The pipe and drape behind the stage: how wide and how high it stands.
+// The pipe and drape behind the stage: where it stands, how wide and how high.
+export const drapeZ = (plan: EventPlan, backZ: number) => round2(Math.max(-plan.length / 2 + 0.08, backZ - 0.3));
 export const drapeWidth = (plan: EventPlan) => round2(Math.min(plan.width - 0.4, plan.stageWidth + 4));
 export function drapeHeight(plan: EventPlan, a: Analysis): number {
   const main = a.screens.find((x) => x.id === 'centre') ?? a.screens[0];
@@ -1193,6 +1296,22 @@ function check(plan: EventPlan, a: Analysis) {
     warnings.push('Stage of 0.8 m (32 in) or more: guard rails, steps with handrails and a ramp if needed.');
   if (a.seating.seated > 300) warnings.push('Over 300 guests: confirm exits, aisle widths and the venue’s occupancy.');
   if (a.speakers.some((s) => s.kind === 'delay')) warnings.push('Delay loudspeakers: set their delay at sound check.');
+  if (a.fixtures.some((f) => f.on === 'ceiling') || a.projectors.some((p) => p.spot === 'ceiling'))
+    warnings.push('Hung from the ceiling: confirm that the venue allows it and where it has hanging points.');
+  if (
+    a.fixtures.some((f) => f.on === 'wall') ||
+    a.speakers.some((s) => s.kind === 'delay') ||
+    a.cameras.some((c) => c.where !== 'back')
+  )
+    warnings.push('Wall brackets: confirm that the venue allows fixing to its walls.');
+  // every seated guest needs one screen whose top is not too high above their eyes
+  const seats = plan.seating === 'standing' ? [] : a.seating.chairs;
+  const craned = (c: Chair, x: ScreenSpec) =>
+    Math.atan2(x.y + x.height / 2 - 1.2, Math.hypot(c.x - x.x, c.z - x.z)) > (rules.sightAngle * Math.PI) / 180;
+  if (a.screens.length && seats.some((c) => a.screens.every((x) => craned(c, x))))
+    warnings.push(
+      `Some guests in front look up more than ${rules.sightAngle}° at the screen: move the first row back or lower it.`,
+    );
 }
 
 // ---------------------------------------------------------------- ready-made events
@@ -1220,6 +1339,7 @@ export const scenarios: Scenario[] = [
       stageHeight: 0.4,
       lectern: 'none',
       panel: 'chairs',
+      projector: 'ceiling',
       guests: 80,
       wireless: 4,
       monitors: 2,
@@ -1242,7 +1362,7 @@ export const scenarios: Scenario[] = [
       guests: 350,
       screen: 'led',
       sides: 'projection',
-      projector: 'near',
+      projector: 'cart',
       cameras: 2,
       sound: 'array',
       subs: 4,
@@ -1271,7 +1391,7 @@ export const scenarios: Scenario[] = [
       guests: 200,
       screen: 'none',
       sides: 'projection',
-      projector: 'far',
+      projector: 'back',
       subs: 2,
       wireless: 2,
       front: 6,
@@ -1368,6 +1488,7 @@ const KEYS = [
   'trussHeight',
   'beams',
   'coverage',
+  'projectorThrow',
 ] as const satisfies readonly (keyof EventPlan)[];
 
 // marks the code as an event plan, so it is never read as a room plan or the other way round
