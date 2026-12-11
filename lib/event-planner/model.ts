@@ -381,6 +381,28 @@ function screenSize(
 
 const lumensFor = (w: number) => (w < 3.7 ? '7,000' : w < 5.5 ? '10,000' : w < 7.3 ? '15,000' : '20,000+');
 
+// The front truss, or the front lights hung in its place, as a projector sees it: where it is along the hall, how low
+// and how high it reaches, half its width, and whether it stands on towers.
+export type Rig = { z: number; low: number; high: number; half: number; towers: boolean };
+
+// Does it stand in the light from a projector to its screen?
+export function shades(
+  rig: Rig,
+  from: Vec3,
+  s: { x: number; y: number; z: number; width: number; height: number },
+): boolean {
+  const t = (rig.z - s.z) / (from[2] - s.z); // 0 at the screen, 1 at the projector
+  if (!(t > 0 && t < 1)) return false;
+  const at = (a: number, b: number) => a + (b - a) * t;
+  const left = at(s.x - s.width / 2, from[0]);
+  const right = at(s.x + s.width / 2, from[0]);
+  const low = at(s.y - s.height / 2, from[1]);
+  const high = at(s.y + s.height / 2, from[1]);
+  const reaches = (x: number, half: number) => right > x - half && left < x + half;
+  if (reaches(0, rig.half + 0.15) && high > rig.low && low < rig.high) return true;
+  return rig.towers && low < rig.high && [-rig.half, rig.half].some((x) => reaches(x, 0.17));
+}
+
 // Evenly spaced places along a length centred on zero.
 const spread = (n: number, span: number) =>
   Array.from({ length: n }, (_, i) => round2((span * (i + 0.5)) / n - span / 2));
@@ -462,7 +484,11 @@ export function analyze(plan: EventPlan): Analysis {
   const wanted = plan.screenWidth ?? Math.min(sw, recommended(viewer, rules.viewing.centre));
   // high enough over the stage, and clear of the top of the screen behind it
   const over = plan.panel === 'none' ? 0.8 : 1.1; // from the stage to the bottom of the screen
-  const clear = plan.screen !== 'none' && plan.back > 0 ? sh + over + (wanted * 9) / 16 + 0.35 : 0;
+  // from the back of the hall the picture passes where the front lights hang, so the screen has to stay under them
+  const underFront =
+    plan.front > 0 && plan.frontOn !== 'walls' && plan.projector === 'back' && plan.screen === 'projection';
+  const above = underFront ? 0.6 : 0.35; // from the top of the screen to the truss
+  const clear = plan.screen !== 'none' && (plan.back > 0 || underFront) ? sh + over + (wanted * 9) / 16 + above : 0;
   const auto = Math.min(H - 0.4, Math.max(sh + 3.6, 4.5, Math.min(clear, 7)));
   const trim = round2(clamp(plan.trussHeight ?? auto, Math.min(2.4, H - 0.4), H - 0.3));
   if ((frontTruss || backTruss) && trim < sh + 2.6)
@@ -477,10 +503,38 @@ export function analyze(plan: EventPlan): Analysis {
   const overStage = plan.front > 0 && plan.frontOn !== 'walls'; // lights that hang as wide as a truss
   const arrayX = Math.min(Math.max(sw / 2 + 0.6, overStage ? span / 2 + 0.55 : 0), halfW - 0.45);
 
+  // where whoever talks stands, and the line of light over the front of the stage, at 45° ahead of them
+  const talentZ = frontZ - Math.min(1.2, sd * 0.4);
+  const talentY = sh + 1.6;
+  const frontZl = round2(clamp(talentZ + (trim - talentY), frontZ + 1.2, halfL - 1.5));
+  const farZ = halfL - 0.5; // the rear truss, and the height a projector hangs under it
+  const farY = Math.min(trim, H - 0.4) - 0.35;
+  // what of the front lighting a projector has to look past
+  const rig: Rig | null =
+    plan.front > 0 && plan.frontOn !== 'walls'
+      ? {
+          z: frontZl,
+          low: round2(trim - (frontTruss && plan.mount === 'hung' ? 0.55 : 0.25)),
+          high: round2(trim + (frontTruss && plan.mount === 'top' ? 0.55 : 0.25)),
+          half: span / 2,
+          towers: frontTruss && plan.trussHold === 'towers',
+        }
+      : null;
+
   // ---- screens
   const screens: ScreenSpec[] = [];
   if (plan.screen !== 'none') {
-    const top = Math.min(H - 0.35, plan.back > 0 ? trim - 0.35 : H - 0.35);
+    const open = Math.min(H - 0.35, plan.back > 0 ? trim - 0.35 : H - 0.35);
+    let top = open;
+    if (underFront && rig) {
+      // the beam climbs from the screen to the rear truss, so the screen sits a little lower than the front one
+      const t = (rig.z - screenZ) / (farZ - screenZ);
+      top = Math.min(open, (rig.low - 0.05 - farY * t) / (1 - t));
+    }
+    if (top < open - 0.2)
+      notes.push(
+        `From the back of the hall the picture passes under the front ${plan.frontOn === 'truss' ? 'truss' : 'lights'}, so the screen sits lower. Front lights on the side walls would free it.`,
+      );
     const most = plan.screen === 'led' ? Math.min(sw + 1, W - 1) : Math.min(sw, W - 1);
     const size = screenSize(
       plan.screen,
@@ -639,10 +693,6 @@ export function analyze(plan: EventPlan): Analysis {
   }
 
   // ---- truss and lights
-  const talentZ = frontZ - Math.min(1.2, sd * 0.4);
-  const talentY = sh + 1.6;
-  const frontZl = round2(clamp(talentZ + (trim - talentY), frontZ + 1.2, halfL - 1.5));
-  const farSpan = round2(clamp(Math.max(sw, 6), 4, W - 0.8));
   const flown = plan.trussHold === 'flown';
   const truss = (id: TrussLine['id'], z: number, s: number, h: number, hung = flown): TrussLine => ({
     id,
@@ -659,6 +709,14 @@ export function analyze(plan: EventPlan): Analysis {
   const onFront = plan.projector === 'truss' && fabric.length > 0;
   const onBack = plan.projector === 'back' && fabric.length > 0;
   const farTruss = plan.far > 0 && (plan.farOn === 'truss' || onBack);
+  // on the rear truss each projector hangs near the middle, or further out where the front truss would be in its light
+  const rearX = onBack
+    ? fabric.map((s) => {
+        const xs = [0.35, 0.5, 0.65, 0.8, 1].map((share) => round2(clamp(s.x * share, 0.7 - halfW, halfW - 0.7)));
+        return xs.find((x) => !(rig && shades(rig, [x, farY, farZ], s))) ?? xs[0];
+      })
+    : [];
+  const farSpan = round2(clamp(Math.max(sw, 6, ...rearX.map((x) => 2 * Math.abs(x) + 0.6)), 4, W - 0.8));
   let frontHalf = span / 2;
   let frontFlown = flown;
   if (onFront) {
@@ -680,13 +738,13 @@ export function analyze(plan: EventPlan): Analysis {
   const trusses: TrussLine[] = [];
   if (frontTruss || onFront) trusses.push(truss('front', frontLineZ, round2(frontHalf * 2), trim, frontFlown));
   if (backTruss) trusses.push(truss('back', backZ + 0.35, span, trim));
-  if (farTruss || onBack) trusses.push(truss('far', halfL - 0.5, farSpan, Math.min(trim, H - 0.4)));
+  if (farTruss || onBack) trusses.push(truss('far', farZ, farSpan, Math.min(trim, H - 0.4)));
   // where the projectors hang on each truss
   const farHalf = farSpan / 2 - 0.3;
   const hungAt: Record<TrussLine['id'], number[]> = {
     front: onFront ? fabric.map((s) => s.x) : [],
     back: [],
-    far: onBack ? fabric.map((s) => round2(clamp(s.x * 0.35, -farHalf, farHalf))) : [],
+    far: rearX.map((x) => round2(clamp(x, -farHalf, farHalf))),
   };
 
   const fixtures: Fixture[] = [];
@@ -839,8 +897,18 @@ export function analyze(plan: EventPlan): Analysis {
       base = plan.stage && Math.abs(s.x) < sw / 2 && z < frontZ ? sh : 0;
       pos = [s.x, round2(base + 0.12), round2(z)];
     } else if (plan.projector === 'ceiling') {
-      const z = s.z + (plan.projectorThrow ?? rules.throwCeiling * s.width);
-      pos = [s.x, round2(H - 0.35), round2(clamp(z, s.z + 1, halfL - 0.4))];
+      const up = H - 0.35;
+      let z = s.z + (plan.projectorThrow ?? rules.throwCeiling * s.width);
+      // left to itself, it hangs on the stage side of the front lights, so they are never in its way
+      if (plan.projectorThrow === null && rig && z > rig.z - 0.45 && shades(rig, [s.x, up, z], s)) z = rig.z - 0.45;
+      z = round2(clamp(z, s.z + 1, halfL - 0.4));
+      let y = up;
+      // set beyond them by hand, it comes down far enough to look under them
+      if (rig && shades(rig, [s.x, up, z], s)) {
+        const top = s.y + s.height / 2;
+        y = clamp(top + (rig.low - 0.05 - top) / ((rig.z - s.z) / (z - s.z)), 2.4, up);
+      }
+      pos = [s.x, round2(y), z];
     } else if (plan.projector === 'truss' && frontLine) {
       pos = [s.x, round2(frontLine.h - 0.35), frontLine.z];
     } else if (plan.projector === 'back' && farLine) {
@@ -870,6 +938,10 @@ export function analyze(plan: EventPlan): Analysis {
     if (crampedBehind && fabric.some((s) => s.id === 'centre'))
       warnings.push('Rear projection: confirm the depth behind the stage on site.');
   }
+  if (rig && projectors.some((p, i) => p.spot !== 'rear' && shades(rig, p.pos, fabric[i])))
+    notes.push(
+      'The front truss or its lights would shade part of the picture. A projector nearer to the screen, screens at the sides or front lights on the side walls would avoid that.',
+    );
   // whoever sits or stands on the stage between a projector and its screen throws a shadow on the picture
   const people = [
     ...(panel?.seats.map((c) => ({ x: c.x, z: c.z, top: sh + 1.3 })) ?? []),

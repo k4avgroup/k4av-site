@@ -97,7 +97,8 @@ function checks(plan: EventPlan, a: Analysis, where: string) {
     assert.ok(inside(plan, x, y, z, 0.3), `${where}: projector inside`);
     if (p.spot === 'cart') assert.ok(y < 1 && (z > stage.frontZ || Math.abs(x) > stage.width / 2), `${where}: cart`);
     if (p.spot === 'floor') assert.ok(y <= p.base + 0.2, `${where}: on the floor`);
-    if (p.spot === 'ceiling') assert.ok(y >= plan.height - 0.4, `${where}: under the ceiling`);
+    // from the ceiling: up high, or down far enough to look under the front lights, never at head height
+    if (p.spot === 'ceiling') assert.ok(y >= Math.min(2.4, plan.height - 0.4) - 0.01, `${where}: under the ceiling`);
     if (p.spot === 'back') assert.ok(z >= plan.length / 2 - 0.6, `${where}: at the very back`);
   }
   for (const s of speakers) assert.ok(inside(plan, ...s.pos, 0.3), `${where}: loudspeaker inside`);
@@ -211,6 +212,37 @@ test('projectors at the back stay on a truss against the back wall wherever the 
     );
     assert.ok(a.fixtures.filter((f) => f.role === 'far').every((f) => f.on === 'truss' && f.pos[2] === rear.z));
   }
+});
+
+test('the front truss never stands unnoticed in a projector’s light', () => {
+  const r = series(5);
+  let checked = 0;
+  for (let i = 0; i < 3000; i++) {
+    const plan = anyPlan(r);
+    const a = analyze(plan);
+    const truss = a.trusses.find((t) => t.id === 'front');
+    if (!truss || plan.front === 0 || plan.frontOn !== 'truss') continue;
+    const warned = a.notes.some((n) => n.includes('shade part of the picture'));
+    for (const p of a.projectors) {
+      const s = a.screens.find((x) => x.id === p.screen) as (typeof a.screens)[number];
+      const t: number = (truss.z - s.z) / (p.pos[2] - s.z); // 0 at the screen, 1 at the projector
+      if (p.spot === 'rear' || !(t > 0.001 && t < 0.999)) continue;
+      const at = (from: number, to: number): number => from + (to - from) * t;
+      const across: boolean =
+        at(s.x - s.width / 2, p.pos[0]) < truss.x1 - 0.05 && at(s.x + s.width / 2, p.pos[0]) > truss.x0 + 0.05;
+      const level: boolean =
+        at(s.y + s.height / 2, p.pos[1]) > truss.h - rules.truss / 2 + 0.01 &&
+        at(s.y - s.height / 2, p.pos[1]) < truss.h + rules.truss / 2 - 0.01;
+      assert.ok(!(across && level) || warned, `plan ${i} ${encodePlan(plan)}`);
+      checked++;
+    }
+  }
+  assert.ok(checked > 100, `${checked} beams crossed a truss line`);
+  const panel = applyScenario(base, 'panel');
+  const a = analyze(panel);
+  const truss = a.trusses.find((t) => t.id === 'front');
+  assert.ok(truss && a.projectors[0].pos[2] < truss.z, 'in the panel talk it hangs between the truss and the screen');
+  assert.ok(!a.notes.some((n) => n.includes('shade')));
 });
 
 test('uplights light the drape from in front of it and stay off the screen', () => {
