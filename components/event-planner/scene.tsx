@@ -56,10 +56,42 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const FOV: Record<EventViewName, number> = { iso: 38, top: 14, front: 14, side: 14, seat: 55 };
 
 type Pose = { position: Vec3; target: Vec3; fov: number };
+// The part of the picture that nothing lies over: its middle and half-size, in the picture's own -1 to 1 coordinates.
+type Free = { x: number; y: number; w: number; h: number };
+const WHOLE: Free = { x: 0, y: 0, w: 1, h: 1 };
 
-// Looking at `target` from `direction`, as far back as it takes for every corner of the hall to be in the picture.
-function frame(points: Vector3[], target: Vector3, direction: Vector3, fov: number, aspect: number): Vec3 {
-  const tv = Math.tan((fov * Math.PI) / 360) * 0.94;
+// The view buttons lie over the top of the picture on a phone and down its right side on a wide screen, and the note
+// lies along the bottom. The hall is framed into what is left.
+function freeArea(canvas: HTMLCanvasElement): Free {
+  const stage = canvas.closest('.planner-stage');
+  const box = canvas.getBoundingClientRect();
+  if (!stage || !box.width || !box.height) return WHOLE;
+  const views = stage.querySelector('.planner-views')?.getBoundingClientRect();
+  const note = stage.querySelector('.planner-disclaimer')?.getBoundingClientRect();
+  const row = !!views && views.width > views.height;
+  const top = views && row ? Math.max(0, views.bottom - box.top) : 0;
+  const right = views && !row ? Math.max(0, box.right - views.left) : 0;
+  const bottom = note ? Math.max(0, box.bottom - note.top) : 0;
+  return {
+    x: -right / box.width,
+    y: (bottom - top) / box.height,
+    w: Math.max(0.5, 1 - right / box.width),
+    h: Math.max(0.5, 1 - (top + bottom) / box.height),
+  };
+}
+
+// Looking at `target` from `direction`, as far back as it takes for every corner of the hall to be in the free part of
+// the picture, and moved sideways so that the hall sits in the middle of that part.
+function frame(
+  points: Vector3[],
+  target: Vector3,
+  direction: Vector3,
+  fov: number,
+  aspect: number,
+  free: Free,
+): { position: Vec3; target: Vec3 } {
+  const half = Math.tan((fov * Math.PI) / 360);
+  const tv = half * 0.94;
   const th = tv * aspect;
   const out = direction.clone().normalize();
   const forward = out.clone().negate();
@@ -72,18 +104,30 @@ function frame(points: Vector3[], target: Vector3, direction: Vector3, fov: numb
   for (const p of points) {
     const q = p.clone().sub(target);
     const depth = q.dot(forward);
-    distance = Math.max(distance, Math.abs(q.dot(right)) / th - depth, Math.abs(q.dot(up)) / tv - depth);
+    distance = Math.max(
+      distance,
+      Math.abs(q.dot(right)) / (th * free.w) - depth,
+      Math.abs(q.dot(up)) / (tv * free.h) - depth,
+    );
   }
-  return target.clone().addScaledVector(out, distance).toArray() as Vec3;
+  const middle = target
+    .clone()
+    .addScaledVector(right, -free.x * half * aspect * distance)
+    .addScaledVector(up, -free.y * half * distance);
+  return {
+    position: middle.clone().addScaledVector(out, distance).toArray() as Vec3,
+    target: middle.toArray() as Vec3,
+  };
 }
 
-function viewPose(plan: EventPlan, a: Analysis, name: EventViewName, aspect: number): Pose {
+function viewPose(plan: EventPlan, a: Analysis, name: EventViewName, aspect: number, free = WHOLE): Pose {
   const { length: L, width: W, height: H } = plan;
   const { stage } = a;
   const fov = FOV[name];
   if (name === 'seat') {
     const standing = plan.seating === 'standing';
-    const z = Math.min(L / 2 - 0.6, stage.frontZ + clamp((L / 2 - stage.frontZ) * 0.55, 4, 18));
+    // a seat a little past the middle of the audience
+    const z = Math.min(L / 2 - 0.6, stage.frontZ + clamp(a.seating.deep * 0.6, 4, 18));
     return {
       position: [Math.min(W * 0.16, 3.2), standing ? 1.65 : 1.3, z],
       target: [0, stage.height + 1.5, stage.backZ],
@@ -102,8 +146,7 @@ function viewPose(plan: EventPlan, a: Analysis, name: EventViewName, aspect: num
     side: { target: [0, H / 2, 0], direction: [1, 0.02, 0] },
   };
   const { target, direction } = look[name];
-  const t = new Vector3(...target);
-  return { position: frame(points, t, new Vector3(...direction), fov, aspect), target, fov };
+  return { ...frame(points, new Vector3(...target), new Vector3(...direction), fov, aspect, free), fov };
 }
 
 function place(camera: PerspectiveCamera, controls: OrbitControls, pose: Pose) {
@@ -128,11 +171,12 @@ function Controls({ plan, a, view }: { plan: EventPlan; a: Analysis; view: Event
       const c = controls.current;
       if (!c) return;
       const { camera, size } = get();
-      const pose = viewPose(latest.current.plan, latest.current.a, name, size.width / Math.max(1, size.height));
+      const aspect = size.width / Math.max(1, size.height);
+      const pose = viewPose(latest.current.plan, latest.current.a, name, aspect, freeArea(gl.domElement));
       place(camera as PerspectiveCamera, c, pose);
       invalidate();
     },
-    [get, invalidate],
+    [gl, get, invalidate],
   );
 
   useEffect(() => {
@@ -921,8 +965,8 @@ function Sound({ plan, a }: { plan: EventPlan; a: Analysis }) {
 }
 
 // Where the sound goes, as soft cones from each loudspeaker.
-function Coverage({ plan, a }: { plan: EventPlan; a: Analysis }) {
-  const depth = plan.length / 2 - a.stage.frontZ;
+function Coverage({ a }: { a: Analysis }) {
+  const depth = Math.max(6, a.seating.deep);
   return (
     <>
       {a.speakers.map((s, i) => {
@@ -1270,7 +1314,7 @@ export default function EventScene({
           return <ProjectorBody key={p.screen} projector={p} screen={screen} floor={onStage ? stage.height : 0} />;
         })}
         <Sound plan={plan} a={analysis} />
-        {plan.coverage && <Coverage plan={plan} a={analysis} />}
+        {plan.coverage && <Coverage a={analysis} />}
         {cameras.map((c, i) => (
           <CameraBody key={i} pos={c.pos} target={c.target} />
         ))}

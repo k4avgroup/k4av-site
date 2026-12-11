@@ -311,6 +311,7 @@ export type Analysis = {
     seated: number; // how many the plan seats (standing guests included)
     first: number | null; // stage edge to the first chair
     farthest: number; // the screen to the farthest guest
+    deep: number; // stage edge to the last guest
   };
   items: Item[];
   notes: string[]; // things the client should know about this plan
@@ -425,6 +426,14 @@ export function analyze(plan: EventPlan): Analysis {
       ...(plan.seating === 'standing' ? [] : draft.tables.map((t) => Math.hypot(t.x, t.z - screenZ))),
     ) || reach;
 
+  // How far from the stage the guests reach. The loudspeakers are sized to that, not to the length of the hall.
+  const deep =
+    plan.seating === 'none'
+      ? depth
+      : plan.seating === 'standing'
+        ? Math.min(depth, 1 + (draft.seated * rules.cocktail.perPerson) / Math.max(1, W - 2 * rules.sideMargin))
+        : Math.max(0, ...draft.chairs.map((c) => c.z - frontZ), ...draft.tables.map((t) => t.z - frontZ));
+
   // ---- truss height
   const frontTruss = plan.front > 0 && plan.frontOn === 'truss';
   const backTruss = plan.back > 0 && plan.backOn === 'truss';
@@ -524,7 +533,7 @@ export function analyze(plan: EventPlan): Analysis {
   }
   if (plan.sound === 'array') {
     const flown = H >= 4.5;
-    let boxes = clamp(Math.ceil(depth / 3.2), 4, 12);
+    let boxes = clamp(Math.ceil(deep / 3.2), 4, 12);
     let top: number;
     if (flown) {
       top = Math.min(H - 0.35, Math.max(sh + 4, rules.array.clear + boxes * rules.array.box + 0.2));
@@ -546,8 +555,8 @@ export function analyze(plan: EventPlan): Analysis {
         flown: flown && plan.trussHold === 'flown',
       });
   }
-  if (soundOn && plan.delays && depth > rules.delayFrom) {
-    const z = round2(frontZ + depth * 0.55);
+  if (soundOn && plan.delays && deep > rules.delayFrom) {
+    const z = round2(frontZ + deep * 0.6);
     for (const side of [-1, 1])
       speakers.push({ kind: 'delay', pos: [round2(side * (halfW - 0.6)), Math.min(3, H - 0.3), z] });
   }
@@ -824,7 +833,7 @@ export function analyze(plan: EventPlan): Analysis {
     fixtures,
     trim,
     desk,
-    seating: { ...seating, farthest: round2(farthest || reach) },
+    seating: { ...seating, farthest: round2(farthest || reach), deep: round2(deep) },
     items: [],
     notes,
     warnings,
@@ -837,7 +846,7 @@ export function analyze(plan: EventPlan): Analysis {
 // ---------------------------------------------------------------- seating
 
 type Area = { frontZ: number; depth: number; blocked: Rect[] };
-type Seats = Omit<Analysis['seating'], 'farthest'>;
+type Seats = Omit<Analysis['seating'], 'farthest' | 'deep'>;
 
 // Chairs or tables in the free floor in front of the stage, keeping an aisle down the middle of a wide hall.
 function seat(plan: EventPlan, { frontZ, blocked }: Area): Seats {

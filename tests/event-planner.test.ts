@@ -77,6 +77,9 @@ function checks(plan: EventPlan, a: Analysis, where: string) {
   for (const s of subs) assert.ok(inside(plan, ...s, 0.3), `${where}: subwoofer inside`);
   for (const c of cameras) assert.ok(inside(plan, ...c.pos), `${where}: camera inside`);
   assert.equal(speakers.length > 0, plan.sound !== 'none', `${where}: loudspeakers when there is sound`);
+  // loudspeakers part way down the hall stand among the guests, not behind the last of them
+  for (const s of speakers.filter((x) => x.kind === 'delay'))
+    assert.ok(s.pos[2] < stage.frontZ + seating.deep, `${where}: delay loudspeakers inside the audience`);
   for (const i of items) assert.ok(Number.isInteger(i.qty) && i.qty > 0, `${where}: ${i.name} quantity ${i.qty}`);
   assert.equal(new Set(items.map((i) => `${i.group} ${i.name}`)).size, items.length, `${where}: no item twice`);
 }
@@ -145,6 +148,13 @@ test('the ready-made events are what they say', () => {
   );
   assert.ok(conference.speakers.some((s) => s.kind === 'array') && conference.trusses.length === 2);
   assert.equal(conference.seating.seated, 350);
+  // 350 chairs end well short of the back of this hall, so there is nothing for delay loudspeakers to do
+  assert.ok(!conference.speakers.some((s) => s.kind === 'delay'));
+  const full = analyze(normalizePlan({ ...applyScenario(base, 'conference'), guests: null }));
+  assert.ok(
+    full.speakers.some((s) => s.kind === 'delay'),
+    'a full hall of this length does need them',
+  );
   const gala = get('gala').a;
   assert.equal(gala.seating.seated, 200);
   assert.ok(gala.seating.tables.every((t) => t.kind === 'round'));

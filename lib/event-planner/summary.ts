@@ -12,10 +12,10 @@ import {
 // no equipment list, no brands and no cables. The business gets everything by email, to prepare the quote.
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const from: Record<ProjectorSpot, string> = {
-  near: 'from close to the screen',
-  far: 'from the back of the hall',
-  rear: 'from behind the screen',
+const projectorPlace: Record<ProjectorSpot, string> = {
+  near: 'close to the screen',
+  far: 'at the back of the hall',
+  rear: 'behind the screen',
 };
 
 export function hallLine(plan: EventPlan): string {
@@ -70,7 +70,8 @@ export function clientList(plan: EventPlan, a: Analysis): ListLine[] {
       sides[0].kind === 'led' ? 'LED screens at the sides' : 'Screens at the sides',
       `${sides.length} × ${wide(sides[0].width)}`,
     );
-  if (a.projectors.length) add(a.projectors.length === 1 ? 'Projector' : 'Projectors', from[a.projectors[0].spot]);
+  if (a.projectors.length)
+    add(a.projectors.length === 1 ? 'Projector' : 'Projectors', projectorPlace[a.projectors[0].spot]);
   if (a.cameras.length) add(a.cameras.length === 1 ? 'Camera' : 'Cameras', `${a.cameras.length}, live on the screens`);
 
   const array = a.speakers.some((s) => s.kind === 'array');
