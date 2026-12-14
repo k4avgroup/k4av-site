@@ -12,7 +12,10 @@ export const site = {
   phoneTel: '+14254779735' as string | null,
   // TODO(owner): street or mailing address, shown on the Contact page when set.
   address: null as string | null,
-  socials: [] as { label: string; url: string }[],
+  socials: [{ label: 'LinkedIn', url: 'https://www.linkedin.com/in/igor-musicman' }] as {
+    label: string;
+    url: string;
+  }[],
   hero: {
     images: [
       '/images/hero/hero-1-ballroom.webp',
@@ -148,12 +151,89 @@ export const founderPath: { title: string; photo: Photo }[] = [
   { title: 'K4 AV Group', photo: photos.founderConsole },
 ];
 
+// Four facts under the founder text on About. Keep them short and checkable.
+export const founderFacts: { value: string; label: string }[] = [
+  { value: `${experienceYears} years`, label: 'in audio and music' },
+  { value: '50+ events', label: 'led at Encore, crews of five to six' },
+  { value: 'AVIXA CTS', label: 'plus Dante, Q-SYS, Biamp, Extron' },
+  { value: 'IEEE Senior Member', label: 'AES member, SkillsUSA judge' },
+];
+
 // TODO(owner): confirm each name. Shown as experience ("supporting projects and events for"), never as logos
 // and never as K4 AV Group clients. "UDAP" and the universities were mentioned but not spelled out yet.
 // Role shown next to the founder photo on About. Add the name here when the owner wants it published.
-export const founder = { name: 'Igor Kovalenko' as string | null, role: 'Founder and lead AV engineer' };
+export const founder = { name: 'Ihor Kovalenko' as string | null, role: 'Founder and lead AV engineer' };
 
-export const experienceOrgs = ['Microsoft', 'Amazon', 'Apple', 'Airbnb', 'Sound Transit', 'Expedia', 'Boeing'];
+// Memberships, recognition and education, each backed by a document from the owner: the IEEE membership card,
+// the AES membership page, the SkillsUSA Washington letter of 19 May 2026. Nothing else goes here without a document.
+// IEEE membership runs to 31 December 2026: confirm it was renewed before the site goes into 2027.
+export const affiliations: { kind: string; name: string; detail: string }[] = [
+  { kind: 'Membership', name: 'IEEE', detail: 'Senior Member, 2026' },
+  { kind: 'Membership', name: 'Audio Engineering Society', detail: 'Associate Member since 2025' },
+  {
+    kind: 'Recognition',
+    name: 'SkillsUSA Washington',
+    detail: 'Volunteer judge, Audio Broadcasting competition, State Leadership & Skills Conference, April 2026',
+  },
+  {
+    kind: 'Education',
+    name: 'Kyiv National University of Theatre, Cinema and Television named after I. K. Karpenko-Kary',
+    detail: 'Bachelor’s degree in Sound Engineering',
+  },
+];
+
+// Coverage of the founder’s work. Both pieces appeared while he worked at AVI-SPL and do not mention K4 AV Group,
+// so the page says so. Titles are the outlets’ own; the summaries are ours.
+export const press: { outlet: string; title: string; date: string; url: string }[] = [
+  {
+    outlet: 'Tech Times',
+    title: 'Meetings Are Now Data, and if the Input Wobbles, Everything Does',
+    date: 'April 2026',
+    url: 'https://www.techtimes.com/articles/315924/20260416/meetings-are-now-data-if-input-wobbles-everything-does.htm',
+  },
+  {
+    outlet: 'Glide Magazine',
+    title: 'When Audio Becomes Automated, Ihor Kovalenko Explains How to Keep the Musician',
+    date: 'May 2026',
+    url: 'https://glidemagazine.com/325671/when-audio-becomes-automated-ihor-kovalenko-explains-how-to-keep-the-musician/',
+  },
+];
+
+// Organizations the founder supported in earlier roles (Encore Global for events, AVI-SPL for commissioning).
+// The owner confirmed that none of these names is covered by an NDA. They are shown as experience ("supporting
+// projects and events for"), never as logos and never as K4 AV Group clients. Names come from his LinkedIn posts,
+// the Tech Times and Glide articles, his résumé and the Encore recommendation letter.
+export const eventOrgs = ['Amazon', 'Microsoft', 'Boeing', 'Alaska Airlines', 'Snowflake', 'Workato', 'Apptio'];
+export const integrationOrgs = [
+  'Microsoft',
+  'Apple',
+  'Amazon',
+  'Airbnb',
+  'Uber',
+  'F5',
+  'Boeing',
+  'Nike',
+  'University of Washington',
+  'City of Port Angeles',
+  'Columbia Bank',
+];
+// Home and About: everything above plus the names the owner gave earlier.
+export const experienceOrgs = [
+  'Microsoft',
+  'Amazon',
+  'Apple',
+  'Boeing',
+  'Airbnb',
+  'Alaska Airlines',
+  'Uber',
+  'F5',
+  'Snowflake',
+  'Nike',
+  'Expedia',
+  'Sound Transit',
+  'University of Washington',
+  'City of Port Angeles',
+];
 
 // Rental categories we plan to offer. Add real equipment to `equipment` in data/catalog.ts.
 export const rentalCategories = [

@@ -5643,3 +5643,108 @@ h3 {
     height: 28px;
   }
 }
+
+/* ============ Founder story: facts, memberships, press, platform groups ============ */
+.founder-facts {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0 32px;
+  margin: 28px 0 0;
+}
+.founder-facts > div {
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+.founder-facts dt {
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+.founder-facts dd {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+.founder .org-list {
+  margin-top: 20px;
+}
+.cred-groups.affil-rows dt {
+  flex-basis: 120px;
+}
+.cred-groups dd strong {
+  font-weight: 600;
+}
+.press-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.press-rows li {
+  border-top: 1px solid var(--border);
+}
+.press-rows li:last-child {
+  border-bottom: 1px solid var(--border);
+}
+.press-rows a {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 16px 0;
+  color: inherit;
+}
+.press-meta {
+  flex: 0 0 200px;
+  color: var(--accent-text);
+  font-family: var(--technical-font);
+  font-size: var(--type-label);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.press-title {
+  flex: 1;
+  font-weight: 600;
+}
+.press-rows a:hover .press-title {
+  color: var(--accent-text);
+}
+.platform-groups {
+  margin: 0;
+}
+.platform-groups > div {
+  display: flex;
+  gap: 32px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+}
+.platform-groups > div:last-child {
+  border-bottom: 1px solid var(--border);
+}
+.platform-groups dt {
+  flex: 0 0 200px;
+  padding-top: 2px;
+  color: var(--accent-text);
+  font-family: var(--technical-font);
+  font-size: var(--type-label);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.platform-groups dd {
+  margin: 0;
+  color: var(--text);
+}
+@media (max-width: 900px) {
+  .platform-groups > div,
+  .press-rows a {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .platform-groups dt,
+  .press-meta {
+    flex-basis: auto;
+  }
+}
+@media (max-width: 560px) {
+  .founder-facts {
+    grid-template-columns: 1fr;
+  }
+}

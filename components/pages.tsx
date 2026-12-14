@@ -1,11 +1,12 @@
 import { PageIntro } from '@/components/ui';
 import { CertificationsSection } from '@/components/sections';
+import { AffiliationsSection, PressSection } from '@/components/recognition';
 import { FounderPath, FinalCTA } from '@/components/home';
 import { SelectedWork, Shot } from '@/components/photos';
 import { InquiryForm } from '@/components/inquiry-form';
 import { photos } from '@/data/photos';
 import { divisions, type Division } from '@/data/division';
-import { experienceYears, experienceOrgs, founder } from '@/data/site';
+import { experienceOrgs, founder, founderFacts } from '@/data/site';
 
 // Pages shared by both divisions. Each division has its own route (/integration/about, /events/about, ...)
 // so the header tabs, section navigation and theme stay in place.
@@ -24,24 +25,27 @@ export function AboutPage({ division }: { division: Division }) {
         </div>
         <div>
           <span className="eyebrow">Founder</span>
-          <h2>From music to AV systems.</h2>
-          <p className="founder-role">
-            {founder.name ? `${founder.name}, ` : ''}
-            {founder.role}
-          </p>
+          <h2>{founder.name ?? 'The founder'}</h2>
+          <p className="founder-role">{founder.role}</p>
           <p className="lead">
-            The founder’s path started in music and recording and moved into live sound and large corporate productions.
-            Over {experienceYears} years, that grew into commercial AV work: commissioning, DSP, control, networking and
-            troubleshooting.
+            Audio engineer and AV commissioning specialist. He came to AV from music and builds systems that work the
+            same way for every presenter, every call, every day.
           </p>
           <p>
-            That mix matters. Understanding how audio, video and control systems work together, and how a live show
-            runs, means fewer surprises for you. The experience includes supporting projects and events for
-            organizations including {experienceOrgs.join(', ')} and public universities.
+            Before K4 AV Group: Encore Global, running corporate events across Washington State, and AVI-SPL, on
+            enterprise AV commissioning. You talk to the person who does the work.
           </p>
-          <p>
-            K4 AV Group is small enough to be personal and experienced enough to handle serious AV work. You talk to the
-            person who does the work.
+          <dl className="founder-facts">
+            {founderFacts.map((f) => (
+              <div key={f.value}>
+                <dt>{f.value}</dt>
+                <dd>{f.label}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="org-list">
+            Experience supporting projects and events for {experienceOrgs.join(', ')}. Gained in previous roles; not K4
+            AV Group client projects.
           </p>
         </div>
       </section>
@@ -49,6 +53,8 @@ export function AboutPage({ division }: { division: Division }) {
         <FounderPath />
       </section>
       <CertificationsSection />
+      <AffiliationsSection />
+      <PressSection />
       <SelectedWork
         items={[
           { photo: photos.roomGrand, caption: 'Boardroom with a wall display and table connectivity.' },
