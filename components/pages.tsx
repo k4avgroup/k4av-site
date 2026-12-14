@@ -79,13 +79,29 @@ const quoteCopy = {
 // A real photo beside each request form, until the owner picks others.
 const quotePhotos = { integration: photos.roomMeeting, events: photos.galaDinner } as const;
 
-export function QuotePage({ division, service, context }: { division: Division; service?: string; context?: string }) {
+export function QuotePage({
+  division,
+  service,
+  context,
+  plan,
+}: {
+  division: Division;
+  service?: string;
+  context?: string;
+  plan?: string;
+}) {
   const text = quoteCopy[division];
   return (
     <>
       <PageIntro eyebrow={text.eyebrow} title={text.title} text={text.text} />
       <section className="container page-content contact-layout">
-        <InquiryForm kind="quote" division={division} defaultService={service} context={context?.slice(0, 1000)} />
+        <InquiryForm
+          kind="quote"
+          division={division}
+          defaultService={service}
+          context={context?.slice(0, 1000)}
+          plan={plan && plan.length <= 2000 && /^[A-Za-z0-9_-]+$/.test(plan) ? plan : undefined}
+        />
         <aside className="contact-aside">
           <Shot photo={quotePhotos[division]} sizes="(max-width: 900px) 100vw, 40vw" className="aside-shot" />
           <div>

@@ -10,8 +10,8 @@ export const metadata = pageMetadata(
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ service?: string; context?: string }>;
+  searchParams: Promise<{ service?: string; context?: string; plan?: string }>;
 }) {
   const params = await searchParams;
-  return <QuotePage division="events" service={params.service} context={params.context} />;
+  return <QuotePage division="events" service={params.service} context={params.context} plan={params.plan} />;
 }
